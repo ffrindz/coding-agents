@@ -13,6 +13,7 @@ from .journal import *
 from .activity import *
 from .progress import *
 from .notify import *
+from .mutation import *
 from .agents import *
 from .workflow import *
 
@@ -176,6 +177,7 @@ def passthrough():
     if G.a.no_open: out.append('--no-open')
     if G.a.log: out += ['--log', G.a.log]
     if G.a.no_log: out.append('--no-log')
+    if getattr(G.a, 'pit', False): out.append('--pit')
     return out
 
 def chat():

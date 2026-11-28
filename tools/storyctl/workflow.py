@@ -8,6 +8,7 @@ from .journal import *
 from .activity import *
 from .progress import *
 from .notify import *
+from .mutation import *
 from .agents import *
 
 def workflow(story, criteria, base_desc, INV, IMP, REV):
@@ -53,7 +54,8 @@ def workflow(story, criteria, base_desc, INV, IMP, REV):
                     stop_with(f'Stopped — implement could not finish round {n} twice ({why2})')
         inv = field(handoff, 'Behavioural invariants')
         inv_block = '' if (not inv or re.match(r'^(none|n/a)\b', inv, re.I)) else '\n\nBehavioural invariants from the handoff (verbatim):\n' + inv
-        rev, _ = run_agent(REV, rev_task + impl + answers_block() + inv_block, f'review-r{n}', True)
+        pit = mutation_evidence(n, base_desc.split()[0])
+        rev, _ = run_agent(REV, rev_task + impl + answers_block() + inv_block + pit, f'review-r{n}', True)
         G.cur['rev'] = rev
         v, bad = verdict_check(rev, sum(1 for l in criteria.splitlines() if AC_RE.match(l)))
         G.cur['verdicts'].append(verdict_line(rev).replace('- **Verdict:** ', '') if v else f'invalid ({bad})')

@@ -112,6 +112,7 @@ Everything is saved under `.git/story-ctl/<time>/` (in a linked worktree, under 
 Three commands help with real use:
 - **Continue a run later:** `python3 <path>/story-ctl.py --resume last` (or the run's folder) continues a run you stopped at a stop (`stop`, for example to think about a question), a run that was interrupted (Ctrl-C, a closed terminal, a sleeping laptop), or one whose agent step failed twice (a service outage). Finished steps and your replies are replayed from the run's journal without calling the agents or spending credits again; an implement step that was interrupted mid-way asks before it runs again over its partial edits.
 - **See how it is going:** every run adds one line to `~/.story-ctl/runs.jsonl` on your machine (nothing is sent anywhere; `--no-log` to skip). `python3 <path>/story-ctl.py --stats` shows outcomes, how many runs were approved and in how many rounds, credits per agent and minutes per run. Credits and time so far are also shown at each stop and in the final report.
+- **Mutation testing (trial, off by default):** with `--pit` (or `STORY_CTL_PIT=1`, also for the agent window), after each implement round the controller runs PIT on the Java classes the branch changed and the tests named after them (unit and `*IT` tests), and gives review the mutants on changed lines that no test noticed, for example "`BankAccountResource.java:152` changed conditional boundary — survived". Review then asks for the missing test or says why it is harmless. Your `pom.xml` is never edited: PIT runs from a temporary copy that adds the plugin, deleted afterwards. It needs Maven (single-module projects for now) and takes from a few seconds to a few minutes per round; `STORY_CTL_PIT_TIMEOUT` (seconds, default 900) caps it.
 - **Report a problem:** `python3 <path>/story-ctl.py --report last` writes `problem-report.md` in the run's folder with the agent versions, the criteria, each stop's questions and your reply, and each round's verdict line. Replace names with neutral ones, fill in the last three lines, and share it so the problem becomes a test.
 
 ### Add a repository instructions file
@@ -174,6 +175,7 @@ Chosen by measured quality first, then credits and time per correct result (head
 | `activity` | what a running agent is doing, from its Copilot session log |
 | `progress` | the live progress page and `status.json` |
 | `notify` | editor tabs and desktop notifications |
+| `mutation` | PIT mutation testing of the changed Java code, as evidence for review (off unless `--pit` or `STORY_CTL_PIT=1`) |
 | `agents` | running one agent, stops and replies, ending a run |
 | `workflow` | investigate, the handoff, up to 3 implement and review rounds |
 | `chat` | the story agent relay, its hooks, background runs |

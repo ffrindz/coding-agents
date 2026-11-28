@@ -868,6 +868,198 @@ def sc_alive(pid):
     except OSError: return False
 
 
+PIT_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<mutations>
+<mutation detected='true' status='KILLED'><sourceFile>Foo.java</sourceFile><mutatedClass>Foo</mutatedClass><mutatedMethod>get</mutatedMethod><lineNumber>2</lineNumber><description>negated conditional</description></mutation>
+<mutation detected='false' status='SURVIVED'><sourceFile>Foo.java</sourceFile><mutatedClass>Foo$1</mutatedClass><mutatedMethod>get</mutatedMethod><lineNumber>3</lineNumber><description>changed conditional boundary</description></mutation>
+<mutation detected='false' status='NO_COVERAGE'><sourceFile>Foo.java</sourceFile><mutatedClass>Foo</mutatedClass><mutatedMethod>put</mutatedMethod><lineNumber>4</lineNumber><description>removed call to audit</description></mutation>
+<mutation detected='false' status='SURVIVED'><sourceFile>Foo.java</sourceFile><mutatedClass>Foo</mutatedClass><mutatedMethod>old</mutatedMethod><lineNumber>1</lineNumber><description>old line, not changed</description></mutation>
+</mutations>
+"""
+
+@unittest.skipIf(sc is None, 'controller not importable')
+class Mutation(unittest.TestCase):
+    """PIT evidence: changed lines, test selection, report filtering, the temporary pom, and the workflow step."""
+    def setUp(self):
+        warnings.simplefilter('ignore', ResourceWarning)
+        self.t = tempfile.mkdtemp(); self.repo = os.path.join(self.t, 'repo')
+        os.makedirs(os.path.join(self.repo, 'src/main/java')); os.makedirs(os.path.join(self.repo, 'src/test/java'))
+        self.g('init', '-q'); self.g('config', 'user.email', 't@example.com'); self.g('config', 'user.name', 't')
+        open(os.path.join(self.repo, 'src/main/java/Foo.java'), 'w').write('class Foo {\n  int a;\n}\n')
+        open(os.path.join(self.repo, 'pom.xml'), 'w').write('<?xml version="1.0"?>\n<project xmlns="http://maven.apache.org/POM/4.0.0"><!-- keep -->'
+            '<modelVersion>4.0.0</modelVersion><artifactId>x</artifactId><build><plugins><plugin><artifactId>maven-surefire-plugin</artifactId></plugin></plugins></build></project>\n')
+        self.g('add', '.'); self.g('commit', '-qm', 'init')
+        self.base = subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=self.repo, capture_output=True, text=True).stdout.strip()
+        self.old = os.getcwd(); os.chdir(self.repo); sc.G.ROOT = self.repo
+    def tearDown(self):
+        os.chdir(self.old); shutil.rmtree(self.t)
+    def g(self, *a): subprocess.run(['git', *a], cwd=self.repo, check=True, capture_output=True)
+
+    def test_changed_lines_and_tests(self):
+        open('src/main/java/Foo.java', 'w').write('class Foo {\n  int a;\n  int b;\n  int c;\n}\n')
+        os.makedirs('src/main/java/com/x'); open('src/main/java/com/x/Bar.java', 'w').write('package com.x;\nclass Bar {}\n')
+        open('src/test/java/FooResourceIT.java', 'w').write('class FooResourceIT {}\n')
+        open('src/test/java/Unrelated.java', 'w').write('class Unrelated {}\n')
+        ch = sc.changed_java_lines(self.base)
+        self.assertEqual(ch, {'src/main/java/Foo.java': {3, 4}, 'src/main/java/com/x/Bar.java': {1, 2}})
+        self.assertEqual(sc.class_of('src/main/java/com/x/Bar.java'), 'com.x.Bar')
+        self.assertEqual(sc.tests_for(['Foo', 'com.x.Bar'], self.base), ['FooResourceIT', 'Unrelated'])   # every changed test file counts
+
+    def test_report_keeps_changed_lines_only(self):
+        open(os.path.join(self.t, 'm.xml'), 'w').write(PIT_XML)
+        muts = sc.read_mutations(os.path.join(self.t, 'm.xml'), {'src/main/java/Foo.java': {2, 3, 4}})
+        self.assertEqual([(m['line'], m['status']) for m in muts], [(2, 'KILLED'), (3, 'SURVIVED'), (4, 'NO_COVERAGE')])
+        txt = sc.pit_text(muts)
+        self.assertIn('3 mutants on changed lines: 1 noticed by a test, 1 survived, 1 not run by any test.', txt)
+        self.assertIn('src/main/java/Foo.java:3 (get) — changed conditional boundary', txt)
+        self.assertIn('src/main/java/Foo.java:4 (put) — removed call to audit', txt)
+        self.assertNotIn('old line', txt)
+        self.assertIn('No mutants on changed lines', sc.pit_text([]))
+
+    def test_temporary_pom_leaves_the_project_alone(self):
+        open('pom.xml', 'w').write('<?xml version="1.0"?>\n<project xmlns="http://maven.apache.org/POM/4.0.0"><modelVersion>4.0.0</modelVersion>'
+            '<artifactId>x</artifactId><build><pluginManagement><plugins><plugin><groupId>org.pitest</groupId><artifactId>pitest-maven</artifactId>'
+            '<configuration><timestampedReports>true</timestampedReports><mutators><mutator>STRONGER</mutator></mutators></configuration></plugin>'
+            '</plugins></pluginManagement><plugins><plugin><artifactId>maven-surefire-plugin</artifactId></plugin></plugins></build>'
+            '<profiles><profile><id>pit</id><build><plugins><plugin><artifactId>pitest-maven</artifactId><configuration><targetTests>'
+            '<param>x.*</param></targetTests></configuration></plugin></plugins></build></profile></profiles></project>\n')
+        before = open('pom.xml').read()
+        sc.pit_pom(['com.x.Foo'], ['com.x.FooTest'], '/r', 2)
+        self.assertEqual(open('pom.xml').read(), before)
+        t = open(sc.PIT_POM).read()
+        for x in ('pitest-junit5-plugin', '<parseSurefireConfig>false', 'maven-surefire-plugin', 'http://maven.apache.org/POM/4.0.0',
+                  '<param>com.x.Foo</param><param>com.x.Foo$*</param>', '<param>com.x.FooTest</param><param>com.x.FooTest$*</param>',
+                  '<reportsDirectory>/r</reportsDirectory>', '<timestampedReports>false</timestampedReports>'):
+            self.assertIn(x, t)
+        self.assertEqual(t.count('pitest-maven'), 1)                # the project's own PIT setup (pluginManagement, profile) is gone
+        self.assertNotIn('STRONGER', t); self.assertNotIn('<param>x.*</param>', t)
+        sc.remove_pit_pom(); self.assertFalse(os.path.exists(sc.PIT_POM))
+
+    def test_nested_and_second_classes_and_odd_paths(self):
+        os.makedirs('src/main/java/com/café')
+        open('src/main/java/com/café/Foo.java', 'w').write('package com.café;\npublic class Foo {\n  int a;\n}\nclass Helper {\n  int b;\n}\n')
+        ch = sc.changed_java_lines(self.base)
+        self.assertIn('src/main/java/com/café/Foo.java', ch)                  # non-ASCII path not lost to git quoting
+        self.assertEqual(sc.classes_in('src/main/java/com/café/Foo.java'), ['com.café.Foo', 'com.café.Helper'])
+        self.assertEqual(sc.class_of('src\\test\\java\\com\\x\\FooTest.java', 'src/test/java'), 'com.x.FooTest')   # Windows separators
+        xml = ('<mutations><mutation status="SURVIVED"><sourceFile>Foo.java</sourceFile><mutatedClass>com.café.Helper</mutatedClass>'
+               '<mutatedMethod>m</mutatedMethod><lineNumber>6</lineNumber><description>d1</description></mutation>'
+               '<mutation status="SURVIVED"><sourceFile>Foo.java</sourceFile><mutatedClass>com.café.Foo$1</mutatedClass>'
+               '<mutatedMethod>n</mutatedMethod><lineNumber>3</lineNumber><description>d2</description></mutation>'
+               '<mutation status="NON_VIABLE"><sourceFile>Foo.java</sourceFile><mutatedClass>com.café.Foo</mutatedClass>'
+               '<mutatedMethod>n</mutatedMethod><lineNumber>3</lineNumber><description>d3</description></mutation>'
+               '<mutation status="RUN_ERROR"><sourceFile>Foo.java</sourceFile><mutatedClass>com.café.Foo</mutatedClass>'
+               '<mutatedMethod>n</mutatedMethod><lineNumber>3</lineNumber><description>d4</description></mutation></mutations>')
+        open(os.path.join(self.t, 'm.xml'), 'w').write(xml)
+        muts = sc.read_mutations(os.path.join(self.t, 'm.xml'), ch)
+        self.assertEqual(sorted(m['what'] for m in muts), ['d1', 'd2', 'd4'])                 # NON_VIABLE says nothing about tests
+        self.assertIn('3 mutants on changed lines: 0 noticed by a test, 2 survived, 0 not run by any test, 1 PIT could not judge', sc.pit_text(muts))
+
+    def test_more_evidence_rules(self):
+        open('src/main/java/Foo.java', 'w').write('class Foo {\n  int a;\n}\n    final class Helper {\n  int b;\n}\n')
+        self.assertEqual(sc.classes_in('src/main/java/Foo.java'), ['Foo', 'Helper'])            # an indented second class
+        muts = [{'file': 'F.java', 'line': i, 'method': 'm', 'what': f'w{i}', 'status': 'SURVIVED'} for i in range(30)]
+        muts.append({'file': 'F.java', 'line': 99, 'method': 'm', 'what': 'slow', 'status': 'TIMED_OUT'})
+        txt = sc.pit_text(muts)
+        self.assertIn('31 mutants on changed lines: 1 noticed by a test, 30 survived', txt)        # TIMED_OUT = noticed
+        self.assertIn('F.java:29 (m) — w29', txt); self.assertNotIn('more', txt)                  # nothing cut off
+
+    def test_failures_and_build_side_effects_never_stop_the_story(self):
+        mod = sys.modules[[k for k in sys.modules if k.endswith('storyctl.mutation')][0]]
+        state = os.path.join(self.t, 'st'); os.mkdir(state)
+        sc.G.S = state; sc.G.a = sc.argparse.Namespace(fake=None, pit=True); sc.G.meta = {'pit': True}; sc.G.replay = []; sc.G.replay_i = 0
+        old = mod.run_pit
+        try:
+            def boom(n, base): raise PermissionError('pom.xml')
+            mod.run_pit = boom
+            self.assertIn("PIT could not run (PermissionError('pom.xml'))", sc.mutation_evidence(1, self.base))
+            def formatter(n, base):
+                open('src/main/java/Foo.java', 'a').write('// reformatted\n'); return sc.pit_text([], 'ran')
+            mod.run_pit = formatter
+            self.assertIn('the build PIT ran changed files in the working tree', sc.mutation_evidence(2, self.base))
+        finally:
+            mod.run_pit = old
+        prog = open(os.path.join(state, 'progress.md')).read() if os.path.exists(os.path.join(state, 'progress.md')) else ''
+        journal = [json.loads(l) for l in open(os.path.join(state, 'journal.jsonl'))]
+        self.assertEqual([e['round'] for e in journal if e['type'] == 'pit'], [1, 2])
+
+    def test_timeout_setting(self):
+        old = os.environ.get('STORY_CTL_PIT_TIMEOUT')
+        try:
+            for v, want in (('15m', 900), ('', 900), ('10', 30), ('600', 600)):
+                os.environ['STORY_CTL_PIT_TIMEOUT'] = v; self.assertEqual(sc.pit_timeout(), want)
+        finally:
+            if old is None: os.environ.pop('STORY_CTL_PIT_TIMEOUT', None)
+            else: os.environ['STORY_CTL_PIT_TIMEOUT'] = old
+        self.assertEqual(sc._dur(45), '45 seconds'); self.assertEqual(sc._dur(900), '15 minutes')
+
+    def test_workflow_gives_review_the_evidence_and_replays_it(self):
+        fake = os.path.join(self.t, 'fake'); os.mkdir(fake); state = os.path.join(self.t, 'state')
+        open(os.path.join(fake, 'investigate-1.md'), 'w').write(HANDOFF)
+        open(os.path.join(fake, 'implement-1.md'), 'w').write(IMPL)
+        open(os.path.join(fake, 'implement-1.sh'), 'w').write("printf 'class Foo {\\n  int a;\\n  int b;\\n  int c;\\n  int d;\\n}\\n' > src/main/java/Foo.java")
+        open(os.path.join(fake, 'review-1.md'), 'w').write(APPROVE); open(os.path.join(fake, 'review-2.md'), 'w').write(APPROVE)
+        open(os.path.join(fake, 'pit-1.xml'), 'w').write(PIT_XML)
+        story = os.path.join(self.t, 'story.txt'); open(story, 'w').write(STORY)
+        env = dict(os.environ, STORY_CTL_NOTIFY='0', STORY_CTL_LOG=os.path.join(self.t, 'log.jsonl'))
+        run = lambda *x, inp='go\n\n': subprocess.run([sys.executable, CTL, *x, '--fake', fake, '--no-open'], cwd=self.repo, input=inp,
+                                                    capture_output=True, text=True, env=env)
+        p = run(story, '--state', state, '--pit')
+        prompts = [x for x in json.load(open(os.path.join(state, 'trace.json'))) if x[0] == 'task']
+        rev = [x[2] for x in prompts if x[1] == 'review'][0]
+        self.assertIn('Mutation testing (PIT', rev); self.assertIn('src/main/java/Foo.java:3 (get) — changed conditional boundary', rev)
+        prog = open(os.path.join(state, 'progress.md')).read()
+        self.assertIn('🧬 mutation testing round 1 · ', prog)
+        self.assertIn('2 mutants on changed lines: 0 noticed, 1 survived, 1 not run by any test · [details](pit-r1.md)', prog)
+        os.remove(os.path.join(fake, 'pit-1.xml'))           # a resume must not run PIT again: it replays the saved text
+        lines = open(os.path.join(state, 'journal.jsonl')).read().splitlines()
+        j = [json.loads(l) for l in lines]
+        cut = max(i for i, e in enumerate(j) if e['type'] == 'start' and e['agent'] == 'review')
+        open(os.path.join(state, 'journal.jsonl'), 'w').write('\n'.join(lines[:cut + 1]) + '\n')   # killed during review
+        p = run('--resume', state)
+        self.assertIn('Approved', open(os.path.join(state, 'final.md')).read(), p.stdout + p.stderr)
+        rev2 = [x[2] for x in json.load(open(os.path.join(state, 'trace.json'))) if x[0] == 'task' and x[1] == 'review'][-1]
+        self.assertEqual(rev2, rev)
+        self.assertTrue(json.load(open(os.path.join(state, 'meta.json')))['pit'])     # the run keeps its PIT choice
+
+    def test_resume_keeps_the_choice_it_started_with(self):
+        fake = os.path.join(self.t, 'fake'); os.mkdir(fake); state = os.path.join(self.t, 'state')
+        for k, v in (('investigate-1.md', HANDOFF), ('implement-1.md', IMPL), ('review-1.md', APPROVE), ('pit-1.xml', PIT_XML)):
+            open(os.path.join(fake, k), 'w').write(v)
+        story = os.path.join(self.t, 'story.txt'); open(story, 'w').write(STORY)
+        env = dict(os.environ, STORY_CTL_NOTIFY='0', STORY_CTL_LOG=os.path.join(self.t, 'log.jsonl')); env.pop('STORY_CTL_PIT', None)
+        run = lambda *x, inp: subprocess.run([sys.executable, CTL, *x, '--fake', fake, '--no-open'], cwd=self.repo, input=inp,
+                                             capture_output=True, text=True, env=env)
+        run(story, '--state', state, inp='stop\n\n')                           # started without PIT, stopped at the handoff
+        run('--resume', state, '--pit', inp='go\n\n')                            # resumed with --pit: the run stays without it
+        rev = [x[2] for x in json.load(open(os.path.join(state, 'trace.json'))) if x[0] == 'task' and x[1] == 'review'][0]
+        self.assertNotIn('Mutation testing', rev)
+
+    def test_resume_of_a_run_from_before_pit(self):
+        fake = os.path.join(self.t, 'fake'); os.mkdir(fake); state = os.path.join(self.t, 'state')
+        for k, v in (('investigate-1.md', HANDOFF), ('implement-1.md', IMPL), ('review-1.md', APPROVE), ('pit-1.xml', PIT_XML)):
+            open(os.path.join(fake, k), 'w').write(v)
+        story = os.path.join(self.t, 'story.txt'); open(story, 'w').write(STORY)
+        env = dict(os.environ, STORY_CTL_NOTIFY='0', STORY_CTL_LOG=os.path.join(self.t, 'log.jsonl'), STORY_CTL_PIT='1')
+        run = lambda *x, inp: subprocess.run([sys.executable, CTL, *x, '--fake', fake, '--no-open'], cwd=self.repo, input=inp,
+                                             capture_output=True, text=True, env=env)
+        run(story, '--state', state, inp='stop\n\n')
+        m = json.load(open(os.path.join(state, 'meta.json'))); del m['pit']; json.dump(m, open(os.path.join(state, 'meta.json'), 'w'))  # an older run
+        run('--resume', state, inp='go\n\n')
+        rev = [x[2] for x in json.load(open(os.path.join(state, 'trace.json'))) if x[0] == 'task' and x[1] == 'review'][0]
+        self.assertNotIn('Mutation testing', rev)                                # it started without PIT, so it stays without
+
+    def test_off_by_default(self):
+        fake = os.path.join(self.t, 'fake'); os.mkdir(fake); state = os.path.join(self.t, 'state')
+        for k, v in (('investigate-1.md', HANDOFF), ('implement-1.md', IMPL), ('review-1.md', APPROVE), ('pit-1.xml', PIT_XML)):
+            open(os.path.join(fake, k), 'w').write(v)
+        story = os.path.join(self.t, 'story.txt'); open(story, 'w').write(STORY)
+        env = dict(os.environ, STORY_CTL_NOTIFY='0', STORY_CTL_LOG=os.path.join(self.t, 'log.jsonl')); env.pop('STORY_CTL_PIT', None)
+        subprocess.run([sys.executable, CTL, story, '--state', state, '--fake', fake, '--no-open'], cwd=self.repo, input='go\n\n',
+                       capture_output=True, text=True, env=env)
+        rev = [x[2] for x in json.load(open(os.path.join(state, 'trace.json'))) if x[0] == 'task' and x[1] == 'review'][0]
+        self.assertNotIn('Mutation testing', rev)
+
 @unittest.skipIf(sc is None, 'controller not importable')
 class Helpers(unittest.TestCase):
     def test_number_criteria_edge_cases(self):

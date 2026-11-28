@@ -15,6 +15,35 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 
 ## 2026-11-28
 
+- **Workflow controller v1.10: PIT mutation testing as evidence for review (trial, off by default).**
+  - **Why:** implement and review both run on GPT-6.1 Sol, and implement writes the tests for its own code. A test written by the same mind tends to test what the code does, and a same-model reviewer reading it shares its blind spots. Mutation testing measures instead whether a test fails when a changed line behaves differently.
+  - **How:** with `--pit` or `STORY_CTL_PIT=1`, after each implement round the controller:
+    - finds the Java lines changed since the base;
+    - runs PIT on those classes with the tests named after them plus every test the branch added or changed (`*IT` integration tests included);
+    - gives review the mutants on changed lines that survived or that no test ran. Mutants on unchanged lines are left out.
+
+    `pom.xml` is never edited: PIT runs from a temporary copy that adds the plugin and its JUnit 5 support, deleted afterwards, so projects that do not configure PIT work too. The result is journaled, so a resumed run gives review the same evidence. Single-module Maven projects only for now.
+  - **Independent review:** a fresh Claude Opus 5.5 session found 8 problems, all fixed, each with a test. The worst:
+    - lines changed inside inner or anonymous classes were never mutated, because PIT matches class names exactly, so review was told there was nothing to mutate;
+    - a resume could switch PIT on or off part-way through a run;
+    - a project's own PIT settings (in pluginManagement or a profile) could override ours.
+
+    The others: Windows test paths, statuses counted under the wrong heading, a timeout setting like `15m` stopping the run, a temporary POM left behind by a killed run, and non-ASCII paths and second classes in a file being skipped.
+  - **Different-model review:** the review agent on GPT-6.1 Sol then found 6 more problems, all fixed, each with a test (26 credits; repository and sample unchanged):
+    - Errors outside the main error handling (for example an unreadable `pom.xml`) stopped the story. Now any failure becomes a note to review.
+    - A second top-level class that was indented was missed.
+    - Changed test files with other names were left out. Now every test file the branch changed is included.
+    - The list of survivors was cut off at 25.
+    - The progress page left out the noticed and error counts.
+    - The leftover-POM cleanup ran even for `status` and the hooks, so it could delete the file during a running PIT. Now it runs only when a story starts or resumes.
+
+    It also warned that compiling with the project's own build can run a formatter such as `spotless:apply`. That was not reproduced on the sample, but PIT's builds now skip Spotless, the frontend build and style checks. The working tree is compared before and after, and any change is reported to review, never reverted.
+  - **Checks:**
+    - 11 new offline tests (95 in all).
+    - JHipster sample: PIT on `BankAccountResource` with its Spring integration tests took 44 seconds (21 mutants: 17 killed, 3 survived, 1 not covered).
+    - Through the controller, a new untested 100-account cap took 21 seconds: the condition and its boundary survived, and the capped branch was never run. With the cap check moved into an anonymous class, it is now found too (19 seconds).
+  - **Not measured yet:** whether it means fewer bugs get through. That needs the planned trial with hidden acceptance tests, and stays off until then.
+
 - **explain v1.11: look for a lookup before saying an input is missing.** From an outside proposal on finding other ways to get a required identifier.
   - **The change:** when a call needs an input that nothing on the path supplies, explain first looks in the other team's API (spec, controllers or README) for a search, lookup, list or relationship endpoint that returns it from a value we already have. If one exists, it names it, says whether it can return several records, and says whether our code calls it. An email address or account number can link records; a name cannot.
   - **Test** (GPT-6 Luna, graded blind by Claude Opus 5.5), on the Loyalty question, where every earlier version missed the member search by email:
