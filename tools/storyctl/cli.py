@@ -8,7 +8,6 @@ from .journal import *
 from .activity import *
 from .progress import *
 from .notify import *
-from .mutation import *
 from .agents import *
 from .workflow import *
 from .chat import *
@@ -20,7 +19,6 @@ def main(argv=None):
     ap.add_argument('--agents', default='investigate,implement,review', help='agent names: investigate,implement,review')
     ap.add_argument('--explain-agent', default='explain', help='read-only agent that answers questions asked at a stop')
     ap.add_argument('--no-open', action='store_true', help='do not open each stop in VS Code')
-    ap.add_argument('--pit', action='store_true', help='run PIT mutation testing on the changed Java classes before each review (or STORY_CTL_PIT=1)')
     ap.add_argument('--resume', metavar='RUN', help='continue a stopped or interrupted run (its folder, or "last")')
     ap.add_argument('--report', metavar='RUN', help='write a problem report for a run (its folder, or "last")')
     ap.add_argument('--stats', action='store_true', help='summarise the run log')
@@ -55,7 +53,6 @@ def main(argv=None):
             if e['type'] == 'start': G.fake_count[e['agent']] = G.fake_count.get(e['agent'], 0) + 1
         G.pending = interrupted
         G.meta['resumed'] = G.meta.get('resumed', 0) + 1
-        G.meta.setdefault('pit', False)          # a run keeps the PIT choice it started with
         json.dump(G.meta, open(os.path.join(G.S, 'meta.json'), 'w'))
         story, base_desc = G.meta['story_text'], G.meta['base_desc']
         INV, IMP, REV = G.meta['agents']; G.a.explain_agent = G.meta['explain_agent']; G.a.cap = G.meta['cap']
@@ -81,7 +78,7 @@ def main(argv=None):
         os.makedirs(G.S, exist_ok=True)
         G.meta = {'version': VERSION, 'started': time.strftime('%Y-%m-%d %H:%M'), 'story_text': story,
                 'story_name': os.path.basename(G.a.story), 'base_desc': base_desc, 'agents': [INV, IMP, REV],
-                'explain_agent': G.a.explain_agent, 'cap': G.a.cap, 'resumed': 0, 'pit': pit_enabled()}
+                'explain_agent': G.a.explain_agent, 'cap': G.a.cap, 'resumed': 0}
         json.dump(G.meta, open(os.path.join(G.S, 'meta.json'), 'w'))
         if not G.a.step:                          # the chat checks this itself, under the same lock, before it starts a run
             with start_lock():
@@ -103,7 +100,6 @@ def main(argv=None):
         if sig is not None: signal.signal(sig, _interrupt)
     signal.signal(signal.SIGINT, signal.default_int_handler)
     try:
-        remove_pit_pom()                        # left by a run killed during PIT; only here, so status and hooks never touch it
         workflow(story, criteria, base_desc, INV, IMP, REV)
     except KeyboardInterrupt:
         jwrite({'type': 'session', 'seconds': round(time.monotonic() - G.t0)})

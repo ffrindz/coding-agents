@@ -20,6 +20,8 @@ def verdict_check(r, n_criteria=None):
     if v == 'Approve' and b and int(b.group(1)) > 0:
         return None, f'Approve with {b.group(1)} blocker(s)'
     c = re.search(r'(\d+)\s+of\s+(\d+)\s+criteri', lines[0])
+    if c and re.search(r'exclud|out of scope|not in scope|descop|de-scop|waived|deferred|dropped by|removed by your|by your answer', lines[0], re.I):
+        c = None                                # the developer took some criteria out of scope: the count is not a shortfall
     if v == 'Approve' and c and int(c.group(1)) < int(c.group(2)):
         return None, f'Approve with only {c.group(1)} of {c.group(2)} criteria met'
     if v == 'Approve' and c and n_criteria and int(c.group(2)) < n_criteria:

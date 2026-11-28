@@ -8,7 +8,6 @@ from .journal import *
 from .activity import *
 from .progress import *
 from .notify import *
-from .mutation import *
 
 def run_agent(agent, prompt, label, read_only):
     """One fresh copilot session; returns (final message, exit code). Retries once when nothing came back,

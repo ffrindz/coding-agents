@@ -15,6 +15,22 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 
 ## 2026-11-28
 
+- **PIT trial (controller v1.10, implement and review on GPT-6.1 Sol): no measurable benefit on our stories, so it stays an opt-in.**
+  - **Setup:** 10 stories with hidden acceptance tests, without and with PIT evidence for review (st11 and st10 twice per arm, st1 once). After each story, an independent PIT run counted the mutants on changed lines that survive in the final code.
+  - **Results:**
+
+    | | without PIT | with PIT |
+    |---|---|---|
+    | Hidden acceptance tests | 20 of 20 | 20 of 20 |
+    | Mutants surviving in the final code | 3 of 27 | 2 of 33 |
+    | Implement rounds | 5 | 5 |
+    | Credits | 181 | 175 |
+
+    PIT itself took 20–28 seconds per round.
+  - **What review did with it:** PIT reported a survivor only in st10. It was an equivalent mutant (`> 50` → `>= 50` builds the same page), and review correctly judged it harmless, with a reason, both times. In st1 and st11, implement's tests already killed every mutant on changed lines.
+  - **Conclusion:** implement on Sol writes tests strong enough that these stories leave PIT nothing real to find, and no bugs got through in either arm. PIT may still help on code with weaker tests or on harder stories; it is cheap and safe to switch on with `--pit`, but there is no evidence yet to make it automatic.
+- **Workflow controller v1.11: PIT removed again, and no false stop when you excluded a criterion.** PIT mutation testing (v1.10) is taken out of `main` because the trial above showed no benefit, and carrying an unused option has a cost. The code is kept on the `pit-mutation` branch, to bring back if a real story lets a bug through because of a weak test. Separately: In the PIT trial, the developer took the vague criterion "should feel fast" out of scope, and review wrote "Approve — 2 of 3 criteria met; AC2 explicitly excluded by your answer". v1.8's check took that as a shortfall and stopped the run, in 2 of the 4 st10 runs; the other 2 wrote "2 of 2 in-scope criteria". An Approve whose verdict line says criteria were excluded, out of scope, descoped, waived or deferred is now accepted. Checked against 561 saved verdict lines: all 267 approvals pass, and the only lines rejected are two copies of the report template. 95 tests.
+
 - **Workflow controller v1.10: PIT mutation testing as evidence for review (trial, off by default).**
   - **Why:** implement and review both run on GPT-6.1 Sol, and implement writes the tests for its own code. A test written by the same mind tends to test what the code does, and a same-model reviewer reading it shares its blind spots. Mutation testing measures instead whether a test fails when a changed line behaves differently.
   - **How:** with `--pit` or `STORY_CTL_PIT=1`, after each implement round the controller:

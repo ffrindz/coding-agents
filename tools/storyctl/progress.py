@@ -51,12 +51,6 @@ def write_progress(st):
             mark = '✓' if not e.get('code') else f"⚠ exit code {e['code']}:"
             L.append(f"- {mark} {step_name(e['label'])}" + (f" · {e['model']}" if e.get('model') else '') + f" · {_mins(e.get('seconds', 0))} · {_cr(e.get('credits', 0))}"
                      + (f' · [report]({f})' if f else '') + (f" · [activity]({e['activity']})" if e.get('activity') else ''))
-        elif e['type'] == 'pit':
-            m = re.search(r'(\d+) mutants on changed lines: (\d+) noticed by a test, (\d+) survived, (\d+) not run by any test(?:, (\d+) PIT could not judge)?', e.get('text', ''))
-            what = (f'{m.group(1)} mutants on changed lines: {m.group(2)} noticed, {m.group(3)} survived, {m.group(4)} not run by any test'
-                    + (f', {m.group(5)} could not be judged' if m.group(5) else '') if m
-                    else _short(re.sub(r'^.*?\n- ', '', e.get('text', '').strip(), flags=re.S), 120))
-            L.append(f"- 🧬 mutation testing round {e.get('round')} · {_mins(e.get('seconds', 0))} · {what} · [details](pit-r{e.get('round')}.md)")
         elif e['type'] == 'reply':
             L.append(f"- ↩ your reply at {e['where']}: “{_short(e['text'] or '(empty)', 120)}”")
         elif e['type'] == 'end':
