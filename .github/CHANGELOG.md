@@ -10,7 +10,7 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | implement | v3.16 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | review | v3.38 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | explain | v1.11 | GPT-6 Luna |
-| spec | v1.25 | GPT-6.1 Sol, fallback GPT-6 Luna |
+| spec | v1.26 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
 ## 2026-11-29
@@ -20,6 +20,20 @@ Every change was tested before and after with headless Copilot CLI runs on publi
   - **Checks:** contract 132 against 127 of 140 for medium (every failure was the known label-order problem, at both efforts); structural checks 14 of 14 in all 8; builds passed in 7 of 8 (one high run failed on a test it wrote itself). Approved: medium 2 of 4, high 0 of 4: high's reviews kept asking for more.
   - **Cost:** high about 270 credits and 35 minutes per story, medium about 190 and 24.
   - `STORY_CTL_EFFORT_IMPLEMENT=medium` and `STORY_CTL_EFFORT_REVIEW=medium` save about 30% where credits matter more than these edge cases.
+
+- **spec v1.26: spec runs on Claude Opus 5.5 (fallback GPT-6.1 Sol), and the reply starts with the spec itself.**
+  - **Claude against Sol and Luna** (spec v1.25, 2 runs per model on the three independently written cases, 24 specs anonymised and ranked eight at a time). Because a grader may favour its own model family, three graders from three families ranked the same 24 specs: Claude Opus 5.5, GPT-6.1 Sol and Gemini 4 Neon. Average overall score out of 10:
+
+    | Writer | Gemini 4 Neon | Claude Opus | GPT-6.1 Sol | Credits per spec |
+    |---|---|---|---|---|
+    | Claude Opus 5.5 | 8.3 | 8.5 | 6.4 | 69 |
+    | Claude Sonnet 5.5 | 6.7 | 6.8 | 4.6 | 26 |
+    | GPT-6.1 Sol | 6.0 | 6.3 | 7.8 | 18 |
+    | GPT-6 Luna | 4.8 | 4.5 | 5.8 | 2 |
+
+    Each grader put its own family's writer first; the neutral grader (Gemini) agreed with the Opus grader, and an Opus spec was the best spec in every case for both (and for the Sol grader on one). What set Opus apart: storing results instead of calling a service on every page load, giving the projection formula, raising the January tax-return question, handing over ready UI checklists. Sonnet was close to Sol but made the most factual errors. Opus costs about 3.8× Sol per spec.
+  - **Reply format:** Opus wrote a sentence before the spec header in 5 of 6 runs. The template now says the reply starts with the `# Spec` line and nothing follows the template. After: 3 of 3 started with the header and ended with the template, running on Opus from the agent file's own model line. Quality unchanged in a blind check against the earlier Opus runs (average 8.0 against 7.8 of 10, the same traps). About 71 credits per spec.
+  - **Still weak in every Opus run:** a projection is not labelled an estimate; one case's enrichment still runs on page load; a code comment about a nightly job is repeated as fact.
 
 - **spec v1.24–v1.25: spec runs on GPT-6.1 Sol, with a shorter analyst section.**
   - **Sol against Luna** (spec v1.23 on both, Sol at medium, 2 runs per case on the three hard cases below plus `lk1`, ranked blind by Claude Opus 5.5): Sol caught 69 of 72 traps against 55, made 5 factual errors against 12, and worked states out from what the values mean in 6 of 6 runs against 2 of 6. It fixed what no wording fixed on Luna: frozen = a temporary block only, repeated toggling reaching the notification limit, holds not derivable by subtraction. Sol ranked 1st and 2nd on the three hard cases, Luna on `lk1`. Sol's specs were 1.3–1.8× as long and scored lower for readability (3.0 against 3.6 of 5); about 17 credits per spec against 2.5.
