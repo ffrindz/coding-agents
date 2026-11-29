@@ -163,7 +163,8 @@ Chosen by measured quality first, then credits and time per correct result (head
 
 ## Known limits
 
-- **Response order in refactors:** no model caught a refactor that changed the order of items in an API response. For refactors that must keep the API unchanged, compare recorded responses before and after (a contract or snapshot test).
+- **Response order in refactors:** reviews rarely catch a refactor that changes the order of items in an API response (Sol never did; Claude Opus 5.5 found it in 2 of 4 reviews and still approved).
+- **Review model:** review stays on Sol. Claude Opus 5.5 as reviewer caught the same planted defects (5 of 6 each) and gave the right verdict as often, at 2–4× the credits. For refactors that must keep the API unchanged, compare recorded responses before and after (a contract or snapshot test).
 - **Code quality:** prompt rules did not make review find duplication or null-handling bugs. Use build tools (Checkstyle, PMD, SpotBugs, ESLint, ArchUnit): implement runs the full build and review will not approve without it, so build rules are enforced automatically.
 - **story retypes reports:** the orchestrator passes each report on by rewriting it, so 1 or 2 lines per story can differ by a word or a character from what the subagent wrote. The acceptance criteria reached review verbatim in every test. If a line in a handoff or review looks wrong, check the file it cites.
 - **Prompt rules are not guarantees:** a rule such as "never run git checkout" was followed 1 time in 4. Block commands with tool settings (for example terminal auto-approve deny lists in VS Code) instead.

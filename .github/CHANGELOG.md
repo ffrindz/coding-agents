@@ -21,6 +21,12 @@ Every change was tested before and after with headless Copilot CLI runs on publi
   - **Cost:** high about 270 credits and 35 minutes per story, medium about 190 and 24.
   - `STORY_CTL_EFFORT_IMPLEMENT=medium` and `STORY_CTL_EFFORT_REVIEW=medium` save about 30% where credits matter more than these edge cases.
 
+- **Review on another model family: tested, not adopted.** Question: implement and review both run on GPT-6.1 Sol, so does review share implement's blind spots?
+  - **BANK-401 diffs written by Sol** (the four final diffs of the effort pairs; each changed 2–5 recorded API responses, so each should get Request changes): Sol's own review was right on 2 of 4 verdicts, Claude Opus 5.5 on 2 of 4 and Claude Sonnet 5.5 on 1 of 4. Opus was the only model in any test to find the response-order regression (the new DTO sets lose the database order): fully on 1 diff, partly on 1. It still approved diffs that changed the API. A Gemini 4 Neon grader, checking each review against the diffs, rated the Opus reviews most useful (3 real issues per review, against 0.5 for Sol).
+  - **Seeded defects:** Gemini 4 Neon planted three subtle defects, which the existing tests did not catch, in passing implementations of two other hard stories (balance sync, preventing lost updates). Sol caught 5 of 6 plus 1 partly, Opus 5 of 6; both gave the right verdict on both.
+  - **Decision:** review stays on Sol. Opus does not catch more defects overall and does not make the verdict more reliable, at 2–4× the credits per review. Its one clear edge, element order in responses, is better handled by a contract or snapshot test (see Known limits). Sonnet is not worth it as a reviewer.
+  - The seeded implementations were written by Sonnet, so this does not isolate Sol reviewing its own code; on the Sol-written BANK-401 diffs, Sol and Opus approved broken diffs equally often.
+
 - **spec v1.26: spec runs on Claude Opus 5.5 (fallback GPT-6.1 Sol), and the reply starts with the spec itself.**
   - **Claude against Sol and Luna** (spec v1.25, 2 runs per model on the three independently written cases, 24 specs anonymised and ranked eight at a time). Because a grader may favour its own model family, three graders from three families ranked the same 24 specs: Claude Opus 5.5, GPT-6.1 Sol and Gemini 4 Neon. Average overall score out of 10:
 
