@@ -30,6 +30,7 @@ def run_agent(agent, prompt, label, read_only):
     deny = READ_ONLY_DENY if read_only else WRITE_DENY
     spent, t_start = 0.0, time.monotonic()
     for attempt in (1, 2):
+        a_start = time.monotonic()
         G.LIVE = {'label': label, 'agent': agent, 'since': time.time(), 'acts': []}
         set_status('running', step=label, agent=agent)
         G.step += 1
@@ -107,6 +108,9 @@ def run_agent(agent, prompt, label, read_only):
             print(f'\n[story-ctl] {agent} exited with code {code}, so its report is not used (attempt {attempt}); '
                   f'see {G.step:02d}-{label}.failed.md', file=sys.stderr)
             final = ''
+        if not final:                           # a failed attempt still counts in the statistics
+            jwrite({'type': 'fail', 'agent': agent, 'label': label, 'code': code, 'credits': round(cr, 2),
+                    'seconds': round(time.monotonic() - a_start), 'model': mdesc})
         if final:
             save(f'{G.step:02d}-{label}.result.md', final)
             jwrite({'type': 'task', 'agent': agent, 'label': label, 'phash': phash(prompt), 'result': final, 'code': code,
@@ -138,7 +142,7 @@ def ask(text, n, where, asked='', record=True):
     text = text + f'\n\n(so far: {total_credits():.0f} credits, {elapsed() / 60:.0f} min)'
     shown = re.sub(r'\]\((?!https?:|/|#|mailto:)([^)\s]+)\)', lambda m: f']({G.ROOT}/{m.group(1)})', text)
     stop_file = save(f'stop-{n}.md', shown)
-    failed = ''
+    failed = ''; shown_at = time.time()
     moved = repo_moved(where) if G.reply_text is not None else ''
     if moved:                                   # do not act on a reply given for a repository that has changed since
         G.reply_text = None
@@ -148,10 +152,12 @@ def ask(text, n, where, asked='', record=True):
         stop_file = save(f'stop-{n}.md', shown)
     if G.reply_text is not None:                  # chat mode: the developer's message, captured by the hook
         r, G.reply_text = G.reply_text, None
+        pauses = [e for e in load_journal(G.S) if e['type'] == 'pause' and e['where'] == where and e.get('ts')]
+        if pauses: shown_at = pauses[-1]['ts']    # the stop opened in an earlier process; the developer replied now
         print(f'[story-ctl] your reply at {where} (from the chat)')
     elif G.a.step:                                # chat mode: pause; the next chat message resumes the run
         jwrite({'type': 'session', 'seconds': round(time.monotonic() - G.t0)})
-        jwrite({'type': 'pause', 'where': where, **repo_state()})
+        jwrite({'type': 'pause', 'where': where, 'ts': time.time(), **repo_state()})
         set_status('paused', where=where, stop_file=stop_file)
         open_in_editor(stop_file); notify(stop_note(where))
         print(f'[story-ctl] paused at {where}: {stop_file}')
@@ -174,7 +180,8 @@ def ask(text, n, where, asked='', record=True):
             r = '\n'.join(lines).strip()
     G.trace.append(['reply', text]); G.trace.append(['user', r]); save(f'reply-{n}.md', r)
     if record:
-        jwrite({'type': 'reply', 'where': where, 'asked': asked, 'text': r, 'failed': failed})
+        jwrite({'type': 'reply', 'where': where, 'asked': asked, 'text': r, 'failed': failed,
+                'waited': round(time.time() - shown_at)})
     if record and (failed or is_stop(r)):
         why = failed or ('no reply' if not r.strip() else 'you')
         stop_with(f'Stopped at {where} ({why}); nothing further was changed. To continue from this stop later: '

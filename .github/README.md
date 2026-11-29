@@ -112,6 +112,12 @@ Everything is saved under `.git/story-ctl/<time>/` (in a linked worktree, under 
 Three commands help with real use:
 - **Continue a run later:** `python3 <path>/story-ctl.py --resume last` (or the run's folder) continues a run you stopped at a stop (`stop`, for example to think about a question), a run that was interrupted (Ctrl-C, a closed terminal, a sleeping laptop), or one whose agent step failed twice (a service outage). Finished steps and your replies are replayed from the run's journal without calling the agents or spending credits again; an implement step that was interrupted mid-way asks before it runs again over its partial edits.
 - **See how it is going:** every run adds one line to `~/.story-ctl/runs.jsonl` on your machine (nothing is sent anywhere; `--no-log` to skip). `python3 <path>/story-ctl.py --stats` shows outcomes, how many runs were approved and in how many rounds, credits per agent and minutes per run. Credits and time so far are also shown at each stop and in the final report.
+- **Compare developers:**
+  - **What it measures:** for each run, the log also records the number of criteria, each agent step (model and effort, time, credits, retries), the stops by kind, the time the agents worked against the time the run waited for you, and any mechanical problem.
+  - **`--export FILE`** writes a copy of your log that is safe to hand to a colleague. Story text, replies, code, file paths and result wording are never included. Repository and story names become short codes (`--names` keeps them), and you appear as a random developer ID.
+  - **`--stats a.jsonl b.jsonl …`** combines several developers' exports into one report: overall, per developer and per agent version.
+
+  Nothing is shared automatically; your log stays on your machine.
 - **Report a problem:** `python3 <path>/story-ctl.py --report last` writes `problem-report.md` in the run's folder with the agent versions, the criteria, each stop's questions and your reply, and each round's verdict line. Replace names with neutral ones, fill in the last three lines, and share it so the problem becomes a test.
 
 ### Add a repository instructions file

@@ -15,6 +15,37 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 
 ## 2026-11-28
 
+- **Workflow controller v1.12: richer run statistics, and combining several developers' exports.** Everything stays on each machine; nothing is shared automatically.
+  - **More detail per run:** besides outcome, rounds, verdicts, credits and minutes, each run-log line now records:
+    - the number of criteria;
+    - each agent step: model and effort, seconds, credits, retries, exit code;
+    - stops by kind: answers or `go` at the handoff, plan changes, questions to explain, review answers, implement not finishing;
+    - minutes the agents worked against minutes the run waited for the developer, measured from each stop opening to the reply, in chat mode too;
+    - the mechanical problem that ended a run, if any: invalid verdict, a step failing twice, a read-only agent changing files, and so on;
+    - a random developer ID per machine.
+  - **`--export FILE`:** a copy safe to give to a colleague.
+    - **Never included:** story text, replies, code, file paths or result wording.
+    - **Repository and story names:** replaced by codes, unless you add `--names`.
+  - **`--stats FILE…`:** combines exports into one report, overall, per developer and per agent version. With no files it summarises your own log as before.
+  - **Fix:** the run log recorded "Request changes" as "Request".
+  - **Independent review:** a fresh Claude Opus 5.5 session found 5 problems, all fixed, each with a test:
+    - **Privacy:** name codes and run IDs could be guessed back from an export, because the developer ID used to make them was in the same file. They now use a random secret that stays on the machine (`~/.story-ctl/export-key`).
+    - **Double counting:**
+      - a run resumed across versions was counted twice;
+      - your own log combined with your own export counted every run twice;
+      - older logs without a developer ID were grouped by file name only.
+    - **Data loss:** `--export` overwrote any file, including the run log itself. It now refuses both.
+
+    Also: a missing file name is reported instead of skipped, and only known step fields are exported.
+  - **Different-model review:** the review agent on GPT-6.1 Sol then found 6 more problems, all fixed, each with a test (27 credits; repository and `~/.story-ctl` unchanged):
+    - a custom agent name (for example one named after a client) appeared in exports; it is now coded too;
+    - checking that the export file did not exist and creating it were two separate steps, so a file created in between was overwritten. It is now one step;
+    - a step that failed twice disappeared from the statistics, though its credits were counted. Failed attempts are now recorded;
+    - logs and exports combined on a third machine counted every run twice. Each run now gets a random ID when it starts, and logs and exports share it;
+    - two developers' runs with the same folder path were merged;
+    - which state of a resumed run counted depended on the order of the files. The latest one now always wins.
+  - **Tests:** 4 new offline tests (88 in all). Checked on the 10 PIT-trial run logs.
+
 - **PIT trial (controller v1.10, implement and review on GPT-6.1 Sol): no measurable benefit on our stories, so it stays an opt-in.**
   - **Setup:** 10 stories with hidden acceptance tests, without and with PIT evidence for review (st11 and st10 twice per arm, st1 once). After each story, an independent PIT run counted the mutants on changed lines that survive in the final code.
   - **Results:**

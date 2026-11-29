@@ -455,6 +455,100 @@ class Flow(unittest.TestCase):
         self.assertIn('2 runs', p.stdout); self.assertIn('approved 1', p.stdout); self.assertIn('stopped by you 1', p.stdout)
         self.assertIn('in round 1: 1', p.stdout)
 
+    def test_run_log_detail_export_and_team_stats(self):
+        self.env['STORY_CTL_HOME'] = os.path.join(self.t, 'home1')
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=RC, implement_2=IMPL, review_2=APPROVE)
+        self.run_ctl(['Q1: yes, sorted by name'])
+        e = [json.loads(l) for l in open(self.log)][-1]
+        self.assertEqual(e['criteria'], 2); self.assertTrue(e['dev'].startswith('dev-'))
+        self.assertEqual([x['label'] for x in e['steps']], ['investigate', 'implement-r1', 'review-r1', 'implement-r2', 'review-r2'])
+        self.assertEqual(e['stops'], {'handoff answers': 1}); self.assertEqual(e['problem'], '')
+        for k in ('agent_minutes', 'wait_minutes', 'retries', 'models', 'fallback'): self.assertIn(k, e)
+        ex = os.path.join(self.t, 'a.jsonl')
+        p = subprocess.run([sys.executable, CTL, '--export', ex], cwd=self.repo, capture_output=True, text=True, env=self.env)
+        self.assertIn('1 runs written', p.stdout)
+        x = open(ex).read()
+        for secret in ('sorted by name', 'add a thing', self.t, 'story.txt', '"repo": "repo"', '"result"', '"run"'):
+            self.assertNotIn(secret, x)
+        r = json.loads(x)
+        self.assertTrue(r['repo'].startswith('repo-') and r['story'].startswith('story-')); self.assertEqual(r['rounds'], 2)
+        self.assertEqual(r['verdicts'], ['Request changes', 'Approve'])
+        self.assertEqual([st['step'] for st in r['steps']], ['investigate', 'implement', 'review', 'implement', 'review'])
+        p = subprocess.run([sys.executable, CTL, '--export', ex, '--names'], cwd=self.repo, capture_output=True, text=True, env=self.env)
+        self.assertIn('already exists', p.stdout + p.stderr)                      # never overwrites
+        p = subprocess.run([sys.executable, CTL, '--export', self.log], cwd=self.repo, capture_output=True, text=True, env=self.env)
+        self.assertIn('run log itself', p.stdout + p.stderr); self.assertIn('"run"', open(self.log).read())
+        exn = os.path.join(self.t, 'a-names.jsonl')
+        subprocess.run([sys.executable, CTL, '--export', exn, '--names'], cwd=self.repo, capture_output=True, text=True, env=self.env)
+        self.assertEqual(json.loads(open(exn).read())['story'], 'story.txt')
+        # the codes cannot be guessed back from the file: the secret is not in it
+        import hashlib
+        key = open(os.path.join(self.t, 'home1', 'export-key')).read().strip()
+        self.assertNotIn(key, x); self.assertNotEqual(key, r['dev'])
+        self.assertNotEqual(r['story'], 'story-' + hashlib.sha256(f"{r['dev']}:story.txt".encode()).hexdigest()[:6])
+        # this machine's log together with its own export: each run counted once
+        p = subprocess.run([sys.executable, CTL, '--stats', self.log, ex], cwd=self.repo, capture_output=True, text=True, env=self.env)
+        self.assertIn('1 runs from 2 file(s)', p.stdout, p.stdout + p.stderr); self.assertNotIn('developers', p.stdout.splitlines()[0])
+        p = subprocess.run([sys.executable, CTL, '--stats', ex, os.path.join(self.t, 'typo.jsonl')], cwd=self.repo, capture_output=True, text=True, env=self.env)
+        self.assertIn('Not found:', p.stdout + p.stderr)
+        # a second developer on another machine
+        self.env['STORY_CTL_HOME'] = os.path.join(self.t, 'home2'); self.log2 = os.path.join(self.t, 'runs2.jsonl')
+        self.env['STORY_CTL_LOG'] = self.log2; shutil.rmtree(self.state)
+        self.agents(implement_1_exit='1'); self.run_ctl(['go', 'stop'])
+        ex2 = os.path.join(self.t, 'b.jsonl')
+        subprocess.run([sys.executable, CTL, '--export', ex2], cwd=self.repo, capture_output=True, text=True, env=self.env)
+        p = subprocess.run([sys.executable, CTL, '--stats', ex, ex2], cwd=self.repo, capture_output=True, text=True, env=self.env)
+        self.assertIn('2 runs from 2 file(s), 2 developers', p.stdout, p.stdout + p.stderr)
+        self.assertIn('Developer 1', p.stdout); self.assertIn('Developer 2', p.stdout)
+        self.assertIn('approved 1', p.stdout); self.assertIn('stops: ', p.stdout)
+        self.assertNotEqual(json.loads(open(ex).read())['dev'], json.loads(open(ex2).read())['dev'])
+
+    def test_run_resumed_across_versions_counts_once(self):
+        self.env['STORY_CTL_HOME'] = os.path.join(self.t, 'home1')
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=APPROVE)
+        self.run_ctl(['stop'])
+        lines = [json.loads(l) for l in open(self.log)]
+        for e in lines:                                                           # as written by an older version
+            for k in ('dev', 'steps', 'stops', 'problem'): e.pop(k, None)
+        open(self.log, 'w').write(''.join(json.dumps(e) + '\n' for e in lines))
+        self.resume(['go'])
+        p = subprocess.run([sys.executable, CTL, '--stats'], cwd=self.repo, capture_output=True, text=True, env=self.env)
+        self.assertIn('1 runs from 1 file(s)', p.stdout, p.stdout); self.assertIn('approved 1', p.stdout)
+
+    def test_stats_sol_findings(self):
+        X = lambda *a, env=None: subprocess.run([sys.executable, CTL, *a], cwd=self.repo, capture_output=True, text=True, env=env or self.env)
+        h = lambda n: dict(self.env, STORY_CTL_HOME=os.path.join(self.t, 'h' + n), STORY_CTL_LOG=os.path.join(self.t, f'log{n}.jsonl'))
+        # failed steps are counted; a custom agent name does not leak into an export
+        self.env.update(h('1'))
+        self.agents(secretinv_1=HANDOFF, secretinv_1_exit='2', secretinv_2=HANDOFF, secretinv_2_exit='2', secretinv_1_credits='2', secretinv_2_credits='3')
+        self.run_ctl(['go'], extra=['--agents', 'secretinv,implement,review'])
+        e = [json.loads(l) for l in open(self.env['STORY_CTL_LOG'])][-1]
+        self.assertEqual(e['credits_total'], 5)
+        self.assertEqual([(x['label'], x.get('failed'), x['attempts'], x['credits']) for x in e['steps']], [('investigate', True, 2, 5)])
+        self.assertEqual(e['retries'], 1)
+        X('--export', os.path.join(self.t, 'e1.jsonl'), env=self.env)
+        self.assertNotIn('secretinv', open(os.path.join(self.t, 'e1.jsonl')).read())
+        # two machines: logs and exports combined on a third machine count each run once
+        shutil.rmtree(self.state); self.env.update(h('2'))
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=APPROVE); self.run_ctl(['go'])
+        X('--export', os.path.join(self.t, 'e2.jsonl'), env=self.env)
+        third = h('3')
+        p = X('--stats', os.path.join(self.t, 'log1.jsonl'), os.path.join(self.t, 'log2.jsonl'), os.path.join(self.t, 'e1.jsonl'),
+              os.path.join(self.t, 'e2.jsonl'), env=third)
+        first = p.stdout.splitlines()[0]
+        self.assertTrue(first.startswith('2 runs from 4 file(s)'), p.stdout + p.stderr)
+        # the same run folder on two machines (two developers) is two runs
+        a = json.loads(open(os.path.join(self.t, 'log2.jsonl')).read().splitlines()[-1]); b = dict(a, dev='dev-other', uid=None)
+        a['uid'] = None
+        open(os.path.join(self.t, 'two.jsonl'), 'w').write(json.dumps(a) + '\n' + json.dumps(b) + '\n')
+        self.assertTrue(X('--stats', os.path.join(self.t, 'two.jsonl'), env=third).stdout.startswith('2 runs from 1 file(s), 2 developers'))
+        # a stopped snapshot and its approved continuation: approved, whatever the file order
+        old = dict(json.loads(open(os.path.join(self.t, 'e2.jsonl')).read()), outcome='stopped by you', ended='2026-01-01 10:00')
+        open(os.path.join(self.t, 'old.jsonl'), 'w').write(json.dumps(old) + '\n')
+        for order in ((os.path.join(self.t, 'e2.jsonl'), os.path.join(self.t, 'old.jsonl')), (os.path.join(self.t, 'old.jsonl'), os.path.join(self.t, 'e2.jsonl'))):
+            out = X('--stats', *order, env=third).stdout
+            self.assertIn('outcomes: approved 1', out, out)
+
     def test_report(self):
         self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=RC_Q, implement_2=IMPL, review_2=APPROVE)
         self.run_ctl(['Q1: by name', 'Q1: no body'])
@@ -645,6 +739,16 @@ class Chat(unittest.TestCase):
         st = self.wait(); self.assertEqual((st['state'], st['where']), ('paused', 'the handoff'))
         self.assertIn('It sorts by id today.', open(st['stop_file']).read())
         self.chat('go'); self.assertEqual(self.wait()['result'], 'Approved')
+
+    def test_waiting_time_is_recorded(self):
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=APPROVE)
+        self.chat(STORY); self.wait()
+        time.sleep(2.2)
+        self.chat('go'); self.wait(states=('ended',))
+        r = [e for e in self.journal() if e['type'] == 'reply'][0]
+        self.assertGreaterEqual(r['waited'], 2)
+        log = [json.loads(l) for l in open(os.path.join(self.t, 'runs.jsonl'))][-1]
+        self.assertIn('wait_minutes', log); self.assertEqual(log['stops'], {'handoff go': 1})
 
     def test_message_while_running_is_not_used(self):
         self.agents(investigate_1=HANDOFF, implement_1=IMPL, implement_1_sh='sleep 4', implement_1_events=IMPL_EVENTS, review_1=APPROVE)

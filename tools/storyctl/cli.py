@@ -21,7 +21,9 @@ def main(argv=None):
     ap.add_argument('--no-open', action='store_true', help='do not open each stop in VS Code')
     ap.add_argument('--resume', metavar='RUN', help='continue a stopped or interrupted run (its folder, or "last")')
     ap.add_argument('--report', metavar='RUN', help='write a problem report for a run (its folder, or "last")')
-    ap.add_argument('--stats', action='store_true', help='summarise the run log')
+    ap.add_argument('--stats', nargs='*', metavar='FILE', help='summarise the run log, or several developers\' exports together')
+    ap.add_argument('--export', metavar='FILE', help='write a shareable copy of the run log (no story text, replies, code or paths; names as codes)')
+    ap.add_argument('--names', action='store_true', help='with --export: keep repository and story names')
     ap.add_argument('--log', help='run log file (default ~/.story-ctl/runs.jsonl, or $STORY_CTL_LOG)')
     ap.add_argument('--no-log', action='store_true', help='do not add this run to the run log')
     ap.add_argument('--step', action='store_true', help='chat mode: pause at each stop (exit 10) instead of waiting for input')
@@ -39,7 +41,8 @@ def main(argv=None):
     G.cur = {'impl': None, 'rev': None, 'verdicts': [], 'handoff': None}
     G.t0, G.prev_seconds, G.replay, G.replay_i, G.pending, G.meta = time.monotonic(), 0.0, [], 0, None, {}
     if G.a.chat: return chat()
-    if G.a.stats: return stats()
+    if G.a.stats is not None: return stats(G.a.stats)
+    if G.a.export: return export(G.a.export, G.a.names)
     if G.a.report: return report(resolve_run(G.a.report))
     if G.a.resume:
         G.S = resolve_run(G.a.resume)
@@ -53,6 +56,7 @@ def main(argv=None):
             if e['type'] == 'start': G.fake_count[e['agent']] = G.fake_count.get(e['agent'], 0) + 1
         G.pending = interrupted
         G.meta['resumed'] = G.meta.get('resumed', 0) + 1
+        G.meta.setdefault('uid', run_id(os.path.abspath(G.S)))   # older runs: the same ID their log lines already get
         json.dump(G.meta, open(os.path.join(G.S, 'meta.json'), 'w'))
         story, base_desc = G.meta['story_text'], G.meta['base_desc']
         INV, IMP, REV = G.meta['agents']; G.a.explain_agent = G.meta['explain_agent']; G.a.cap = G.meta['cap']
@@ -78,7 +82,7 @@ def main(argv=None):
         os.makedirs(G.S, exist_ok=True)
         G.meta = {'version': VERSION, 'started': time.strftime('%Y-%m-%d %H:%M'), 'story_text': story,
                 'story_name': os.path.basename(G.a.story), 'base_desc': base_desc, 'agents': [INV, IMP, REV],
-                'explain_agent': G.a.explain_agent, 'cap': G.a.cap, 'resumed': 0}
+                'explain_agent': G.a.explain_agent, 'cap': G.a.cap, 'resumed': 0, 'uid': os.urandom(8).hex()}
         json.dump(G.meta, open(os.path.join(G.S, 'meta.json'), 'w'))
         if not G.a.step:                          # the chat checks this itself, under the same lock, before it starts a run
             with start_lock():
