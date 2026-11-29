@@ -157,7 +157,8 @@ Chosen by measured quality first, then credits and time per correct result (head
 
 - **implement + review on Sol:** on normal stories Sol and Luna both delivered correct code (4 of 4 each). On a refactor that had to keep the API unchanged, Luna's refactors changed API responses in 5 of 5 runs; Sol's kept every response except an item-order change in 3 of 7. Luna review approved broken refactors 6 of 11 times, Sol review 1 of 6. Sol costs about 15–25× more credits per step.
 - **investigate, explain, spec on Luna:** Sol and Gemini 4 Neon scored no better on these. Neon's spec writing was judged worse (longer, wordier) at about 20× the credits.
-- **Effort:** default. High or extra-high effort never scored higher.
+- **Effort:** implement and review run at high, the effort the Sol results above were measured at; Sol at medium has not been tested on the hard refactor. Extra-high never scored higher than high and cost about 30% more. investigate, explain and spec run at the model's default (medium): high scored no better (investigate 15 of 15 at both).
+- **How the effort is set:** the controller passes it to each agent it starts, so the effort picked in the story chat does not matter (story only relays). To change one agent, set `STORY_CTL_EFFORT_IMPLEMENT`, `_REVIEW`, `_INVESTIGATE` or `_EXPLAIN` to a level (`low`, `medium`, `high`, `xhigh`, ...) or `default`, in the environment VS Code starts from. progress.md shows the effort each step actually ran on. spec, and explain in its own chat, use the effort picked in that chat.
 
 ## Known limits
 

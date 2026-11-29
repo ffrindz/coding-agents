@@ -176,6 +176,8 @@ def passthrough():
     if G.a.no_open: out.append('--no-open')
     if G.a.log: out += ['--log', G.a.log]
     if G.a.no_log: out.append('--no-log')
+    if G.a.agents != 'investigate,implement,review': out += ['--agents', G.a.agents]          # a resume uses the saved ones
+    if G.a.explain_agent != 'explain': out += ['--explain-agent', G.a.explain_agent]
     return out
 
 def chat():
@@ -238,6 +240,7 @@ def chat_start(ch, msg, word):
     except SystemExit as e: return str(e)
 
 def _chat_start(ch, msg, word):
+    if effort_problem(): return effort_problem() + ' Fix it in your environment, restart VS Code, and paste the story again.'
     held = ch.pop('held', None)
     if held and word in ('set aside', 'set it aside', 'abandon'):
         other, st = active_run()
@@ -317,6 +320,7 @@ def chat_reply(ch, msg):
             return 'Stopping. Everything so far is saved; reply `resume` later to continue.'
         return describe(run, st) + ' Your message was not used: send it again when the stop opens.'
     if st['state'] == 'paused':
+        if effort_problem(): return effort_problem() + ' Fix it in your environment, restart VS Code, and send your reply again.'
         rf = os.path.join(run, f'chat-reply-{int(time.time() * 1000)}.txt'); open(rf, 'w', encoding='utf-8', newline='').write(msg)
         launch(['--resume', run, '--step', '--reply-file', rf, *passthrough()], run)
         return 'Got it. Continuing; the next stop opens in an editor tab. Send `status` any time.'
@@ -327,6 +331,7 @@ def chat_reply(ch, msg):
             return describe(run, st)
         other, ost = active_run(exclude=run)
         if other: return f'Another story in this repository is {ost["state"]} (run {os.path.basename(other)}); finish or stop it first.'
+        if effort_problem(): return effort_problem() + ' Fix it in your environment, restart VS Code, and send `resume` again.'
         launch(['--resume', run, '--step', *passthrough()], run)
         return 'Resuming from the last finished step; the next stop opens in an editor tab. Send `status` any time.'
     return describe(run, st)

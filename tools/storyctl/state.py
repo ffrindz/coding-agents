@@ -8,16 +8,20 @@ class State:
         self.a = None; self.ROOT = None; self.S = None; self.trace = []; self.answers = []; self.step = 0
         self.fake_count = {}; self.cur = {}; self.usage = {}; self.t0 = 0.0; self.prev_seconds = 0
         self.replay = []; self.replay_i = 0; self.pending = None; self.meta = {}; self.reply_text = None
+        self.effort = {}                        # agent name -> reasoning effort passed to copilot
         self.LIVE = None                        # the agent step running now: {'label', 'agent', 'since', 'acts', 'act'}
 
 G = State()
 
-VERSION = '1.12'
+VERSION = '1.13'
 ENTRY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'story-ctl.py')   # the script the chat starts runs with
 
 READ_ONLY_DENY = ['write', 'shell(git push)', 'shell(git commit)', 'shell(git reset)', 'shell(git checkout)',
                   'shell(git stash)', 'shell(git clean)', 'shell(git restore)']
 
 WRITE_DENY = ['shell(git push)']
+
+EFFORT_DEFAULT = {'implement': 'high', 'review': 'high'}   # what the agents were tested at; the others use the model's default
+EFFORT_LEVELS = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
 
 __all__ = [n for n in dir() if not n.startswith('__')]

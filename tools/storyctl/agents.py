@@ -9,6 +9,38 @@ from .activity import *
 from .progress import *
 from .notify import *
 
+ROLES = ('investigate', 'implement', 'review', 'explain')
+
+def effort_problem():
+    """Why a STORY_CTL_EFFORT_<ROLE> setting is not usable, or ''."""
+    for role in ROLES:
+        lvl = os.environ.get(f'STORY_CTL_EFFORT_{role.upper()}', '').strip().lower()
+        if lvl and lvl != 'default' and lvl not in EFFORT_LEVELS:
+            return f'STORY_CTL_EFFORT_{role.upper()}={lvl} is not an effort level: use one of {", ".join(EFFORT_LEVELS)} or default.'
+    return ''
+
+def efforts(roles):
+    """Reasoning effort per agent name, from roles {'implement': name, ...}: implement and review at high,
+    the others at the model's default. STORY_CTL_EFFORT_<ROLE>=<level> or =default overrides one role."""
+    if effort_problem(): sys.exit(effort_problem())
+    out, role_of = {}, {}
+    for role, name in roles.items():
+        lvl = os.environ.get(f'STORY_CTL_EFFORT_{role.upper()}', '').strip().lower() or EFFORT_DEFAULT.get(role, 'default')
+        lvl = None if lvl == 'default' else lvl
+        if name in role_of:
+            print(f'[story-ctl] {name} is both {role_of[name]} and {role}; it runs at the {role_of[name]} effort '
+                  f'({out.get(name) or "default"})', file=sys.stderr)
+            continue
+        role_of.setdefault(name, role)
+        if lvl: out[name] = lvl
+    return out
+
+def copilot_cmd(agent, prompt, sid, deny):
+    cmd = ['copilot', '--agent', agent, '-p', prompt, '--allow-all-tools', '--session-id', sid]
+    if G.effort.get(agent): cmd += ['--reasoning-effort', G.effort[agent]]
+    for d in deny: cmd += ['--deny-tool', d]
+    return cmd + ['--max-ai-credits', str(G.a.cap), '--disable-client-telemetry']
+
 def run_agent(agent, prompt, label, read_only):
     """One fresh copilot session; returns (final message, exit code). Retries once when nothing came back,
     unless the working tree changed during the failed attempt."""
@@ -37,7 +69,7 @@ def run_agent(agent, prompt, label, read_only):
         pf = save(f'{G.step:02d}-{label}.prompt.md', prompt)
         before = snapshot()
         final, tools, code, cr = '', [], 0, 0.0
-        jwrite({'type': 'start', 'agent': agent, 'label': label, 'read_only': read_only})
+        jwrite({'type': 'start', 'agent': agent, 'label': label, 'read_only': read_only, 'effort': G.effort.get(agent)})
         if G.a.fake:
             k = G.fake_count[agent] = G.fake_count.get(agent, 0) + 1
             base = os.path.join(os.path.abspath(G.a.fake), f'{agent}-{k}')
@@ -53,9 +85,7 @@ def run_agent(agent, prompt, label, read_only):
             if not final: print(f'[story-ctl] fake: no {base}.md', file=sys.stderr)
         else:
             sid = str(uuid.uuid4())
-            cmd = ['copilot', '--agent', agent, '-p', prompt, '--allow-all-tools', '--session-id', sid]
-            for d in deny: cmd += ['--deny-tool', d]
-            cmd += ['--max-ai-credits', str(G.a.cap), '--disable-client-telemetry']
+            cmd = copilot_cmd(agent, prompt, sid, deny)
             ev = os.path.expanduser(f'~/.copilot/session-state/{sid}/events.jsonl')
             act = Activity(ev); G.LIVE['acts'] = act.acts; G.LIVE['act'] = act
             lf = os.path.join(G.S, f'{G.step:02d}-{label}.stdout.txt')

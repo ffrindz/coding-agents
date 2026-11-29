@@ -15,6 +15,14 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 
 ## 2026-11-28
 
+- **Workflow controller v1.13: implement and review run at high effort again.**
+  - **The problem:** the controller started each agent without a reasoning effort, so since story v2 implement and review ran at the CLI default, medium. The effort picked in the story chat does not reach them: the controller starts separate Copilot CLI processes, unlike story v1, whose VS Code subagents used the chat's effort. The session logs show it: Sol implement and review ran at high in the harness runs of 22–25 November (which the model choice rests on), and at medium in every controller run since (104 sessions, the PIT trial included).
+  - **The fix:** the controller passes `--reasoning-effort high` to implement and review; investigate and explain keep the model's default. `STORY_CTL_EFFORT_<ROLE>` (`INVESTIGATE`, `IMPLEMENT`, `REVIEW`, `EXPLAIN`) sets a level or `default` for one role; a wrong value is reported before the run starts. The effort is saved with the run, so a resumed run keeps it.
+  - **Checks:** a real session without the flag ran at medium, with it at high. Offline tests pass (92); the new ones fail with each fix taken out. Each step's journal entry records the effort it was started with.
+  - **Reviews, all findings fixed:**
+    - **Opus (4 minor):** a wrong value in chat mode left a run that could not resume and gave no reason; one agent name used for two roles; a wrong value on resume changed the run's records before stopping; the test left global state changed.
+    - **Sol, two passes:** a wrong value was not caught when a chat continued or resumed a run, nor before `set aside` ended the waiting run; no warning when one agent name served two roles at the same effort; the chat did not pass custom `--agents` and `--explain-agent` names to its worker (older than this change); the tests did not show that a resumed run starts its agents at the saved effort, or that the custom names reach the worker. The third pass found no blockers.
+  - **Docs:** the README said effort was default for every agent; that was measured for investigate (medium and high both 15 of 15), and for Sol as high against extra-high, not against medium.
 - **Workflow controller v1.12: richer run statistics, and combining several developers' exports.** Everything stays on each machine; nothing is shared automatically.
   - **More detail per run:** besides outcome, rounds, verdicts, credits and minutes, each run-log line now records:
     - the number of criteria;

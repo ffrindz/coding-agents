@@ -44,6 +44,7 @@ def main(argv=None):
     if G.a.stats is not None: return stats(G.a.stats)
     if G.a.export: return export(G.a.export, G.a.names)
     if G.a.report: return report(resolve_run(G.a.report))
+    if effort_problem(): sys.exit(effort_problem())    # before a resume rewrites anything
     if G.a.resume:
         G.S = resolve_run(G.a.resume)
         if not G.a.step:                          # the chat checks this itself before it resumes a run
@@ -60,10 +61,14 @@ def main(argv=None):
         json.dump(G.meta, open(os.path.join(G.S, 'meta.json'), 'w'))
         story, base_desc = G.meta['story_text'], G.meta['base_desc']
         INV, IMP, REV = G.meta['agents']; G.a.explain_agent = G.meta['explain_agent']; G.a.cap = G.meta['cap']
+        if 'effort' not in G.meta:                # older runs: what this version uses
+            G.meta['effort'] = efforts({'investigate': INV, 'implement': IMP, 'review': REV, 'explain': G.a.explain_agent})
+            json.dump(G.meta, open(os.path.join(G.S, 'meta.json'), 'w'))
         print(f'[story-ctl] resuming {G.S}' + (f' (the {interrupted["label"]} step was interrupted)' if interrupted else ''))
     else:
         if not G.a.story: ap.error('a story file is needed (or --resume, --report, --stats)')
         INV, IMP, REV = G.a.agents.split(',')
+        eff = efforts({'investigate': INV, 'implement': IMP, 'review': REV, 'explain': G.a.explain_agent})
         story = open(G.a.story).read().strip()
         if not parse_criteria(story) or criteria_problem(story):
             why = criteria_problem(story)
@@ -82,7 +87,8 @@ def main(argv=None):
         os.makedirs(G.S, exist_ok=True)
         G.meta = {'version': VERSION, 'started': time.strftime('%Y-%m-%d %H:%M'), 'story_text': story,
                 'story_name': os.path.basename(G.a.story), 'base_desc': base_desc, 'agents': [INV, IMP, REV],
-                'explain_agent': G.a.explain_agent, 'cap': G.a.cap, 'resumed': 0, 'uid': os.urandom(8).hex()}
+                'explain_agent': G.a.explain_agent, 'cap': G.a.cap, 'resumed': 0, 'uid': os.urandom(8).hex(),
+                'effort': eff}
         json.dump(G.meta, open(os.path.join(G.S, 'meta.json'), 'w'))
         if not G.a.step:                          # the chat checks this itself, under the same lock, before it starts a run
             with start_lock():
@@ -95,6 +101,7 @@ def main(argv=None):
         else:
             set_status('starting', step='starting')
         open_in_editor(os.path.join(G.S, 'progress.md'))
+    G.effort = G.meta.get('effort') or {}
     criteria = parse_criteria(story)
     if not criteria:
         sys.exit('No acceptance criteria (lines starting "AC1:") found in the story file.')

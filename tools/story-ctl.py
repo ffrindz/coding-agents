@@ -27,6 +27,8 @@ Everything (prompts, reports, your replies, the final report) is saved under <gi
 outside the working tree, so the agents never see it and nothing is committed.
 Options: --base <branch> for review (default HEAD; resolved to a commit at the start), --cap <credits per agent
 run> (default 300), --no-open.
+Effort: implement and review run at high reasoning effort, the others at the model's default;
+STORY_CTL_EFFORT_<INVESTIGATE|IMPLEMENT|REVIEW|EXPLAIN>=<level or default> changes one.
 Live view: progress.md in the run folder opens in an editor tab at the start and is rewritten as the run goes: the
 criteria, each step with its time, credits and report, your replies, and what the running agent is reading,
 searching, running (with pass or fail) and editing, from its Copilot session log; `status` in the chat shows the

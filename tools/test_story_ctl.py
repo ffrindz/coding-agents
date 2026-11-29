@@ -4,7 +4,7 @@
 Each workflow test makes a throwaway git repository, plays back canned agent reports (--fake) and answers the
 stops from a queue (--reply-cmd), then checks the exact agent call sequence, the prompts and the final result.
 """
-import importlib.util, json, os, shutil, subprocess, sys, tempfile, textwrap, time, unittest, warnings
+import argparse, importlib.util, json, os, shutil, subprocess, sys, tempfile, textwrap, time, unittest, warnings
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 CTL = os.path.join(HERE, 'story-ctl.py')
@@ -566,6 +566,33 @@ class Flow(unittest.TestCase):
     def resume(self, replies, run=None):
         return self.run_ctl(replies, extra=('--resume', run or self.state), state=False)
 
+    def test_effort_saved_with_run_and_bad_value_changes_nothing(self):
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=APPROVE)
+        clean = {k: v for k, v in self.env.items() if not k.startswith('STORY_CTL_EFFORT_')}
+        self.env = dict(clean, STORY_CTL_EFFORT_REVIEW='hgih')
+        self.run_ctl(['stop']); self.assertNotEqual(self.rc, 0); self.assertIn('not an effort level', self.out)
+        self.assertFalse(os.path.exists(self.state))                       # nothing made
+        self.env = dict(clean, STORY_CTL_EFFORT_REVIEW='low')
+        self.assertEqual(self.run_ctl(['stop']), ['investigate'])
+        meta = lambda: json.load(open(os.path.join(self.state, 'meta.json')))
+        self.assertEqual(meta()['effort'], {'implement': 'high', 'review': 'low'})
+        files = lambda: {f: open(os.path.join(self.state, f), 'rb').read() for f in ('meta.json', 'journal.jsonl')}
+        before = files()
+        self.env = dict(clean, STORY_CTL_EFFORT_REVIEW='hgih')
+        self.resume(['stop']); self.assertNotEqual(self.rc, 0); self.assertIn('not an effort level', self.out)
+        self.assertEqual(files(), before)                                  # a bad value on resume touches nothing
+        ran = lambda agent: [e.get('effort') for e in map(json.loads, open(os.path.join(self.state, 'journal.jsonl')))
+                             if e.get('type') == 'start' and e['agent'] == agent][-1]
+        self.env = clean                                                   # the saved effort wins over a changed environment
+        self.resume(['go']); self.assertEqual(meta()['effort'], {'implement': 'high', 'review': 'low'})
+        self.assertEqual((ran('investigate'), ran('implement'), ran('review')), (None, 'high', 'low'))
+        self.agents(investigate_2=HANDOFF, implement_2=IMPL, review_2=APPROVE)
+        self.state = os.path.join(self.t, 'state-old'); self.env = dict(clean, STORY_CTL_EFFORT_REVIEW='low')
+        self.assertEqual(self.run_ctl(['stop']), ['investigate'])
+        m = meta(); del m['effort']; json.dump(m, open(os.path.join(self.state, 'meta.json'), 'w'))
+        self.env = clean; self.resume(['go'])                              # older runs: this version's effort
+        self.assertEqual(meta()['effort'], {'implement': 'high', 'review': 'high'}); self.assertEqual(ran('review'), 'high')
+
     def test_resume_after_stop_at_handoff(self):
         self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=APPROVE)
         self.assertEqual(self.run_ctl(['stop']), ['investigate'])
@@ -863,6 +890,24 @@ class Chat(unittest.TestCase):
         st = self.wait('sid-3'); self.assertEqual(st['where'], 'the handoff')
         self.chat('go', sid='sid-3'); self.assertEqual(self.wait('sid-3')['result'], 'Approved')
 
+    def test_bad_effort_value_is_the_chat_reply(self):
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=APPROVE)
+        good = dict(self.env); self.env['STORY_CTL_EFFORT_IMPLEMENT'] = 'hgih'
+        self.assertIn('not an effort level', self.chat(STORY))
+        self.assertFalse(json.load(open(os.path.join(self.home, 'chats', 'sid-1.json'))).get('run'))
+        self.env = dict(good); self.chat(STORY); self.assertEqual(self.wait()['state'], 'paused')
+        r = self.run_dir(); before = sorted(os.listdir(r))
+        self.env['STORY_CTL_EFFORT_IMPLEMENT'] = 'hgih'
+        self.assertIn('not an effort level', self.chat('go'))
+        self.assertEqual(sorted(os.listdir(r)), before); self.assertEqual(self.wait()['state'], 'paused')
+        self.env = dict(good); self.assertIn('set aside', self.chat(STORY, sid='sid-2'))     # held: the first story is waiting
+        jf = os.path.join(r, 'journal.jsonl'); jb = open(jf, 'rb').read(); stb = open(os.path.join(r, 'status.json'), 'rb').read()
+        self.env['STORY_CTL_EFFORT_IMPLEMENT'] = 'hgih'
+        self.assertIn('not an effort level', self.chat('set aside', sid='sid-2'))
+        self.assertEqual(open(jf, 'rb').read(), jb); self.assertEqual(open(os.path.join(r, 'status.json'), 'rb').read(), stb)
+        self.env = dict(good); self.chat('stop'); self.wait(); self.env['STORY_CTL_EFFORT_IMPLEMENT'] = 'hgih'
+        self.assertIn('not an effort level', self.chat('resume'))
+
     def test_help_and_no_criteria(self):
         self.assertIn('could not find acceptance criteria', self.chat('hello'))
         self.assertIn('Paste a story', self.chat('help'))
@@ -1081,6 +1126,52 @@ class Helpers(unittest.TestCase):
         self.assertTrue(sc.same_edits(n(RC), n(RC_SAME)))
         self.assertFalse(sc.same_edits(n(RC), n(RC_NUM)))
         self.assertFalse(sc.same_edits(None, n(RC)))
+
+    def test_effort_passed_to_copilot(self):
+        roles = {'investigate': 'investigate', 'implement': 'implement', 'review': 'review', 'explain': 'explain'}
+        keep = {k: os.environ.pop(k) for k in list(os.environ) if k.startswith('STORY_CTL_EFFORT_')}
+        try:
+            self.assertEqual(sc.efforts(roles), {'implement': 'high', 'review': 'high'})
+            for lvl in sc.EFFORT_LEVELS:
+                os.environ['STORY_CTL_EFFORT_INVESTIGATE'] = lvl.upper()
+                self.assertEqual(sc.efforts(roles)['investigate'], lvl)
+            del os.environ['STORY_CTL_EFFORT_INVESTIGATE']
+            os.environ['STORY_CTL_EFFORT_IMPLEMENT'] = 'XHigh'; os.environ['STORY_CTL_EFFORT_REVIEW'] = 'default'
+            os.environ['STORY_CTL_EFFORT_EXPLAIN'] = 'low'
+            self.assertEqual(sc.efforts(roles), {'implement': 'xhigh', 'explain': 'low'})
+            self.assertEqual(sc.efforts({'implement': 'my-impl'}), {'my-impl': 'xhigh'})
+            os.environ['STORY_CTL_EFFORT_IMPLEMENT'] = 'hgih'
+            with self.assertRaises(SystemExit): sc.efforts(roles)
+            self.assertIn('hgih', sc.effort_problem())
+        finally:
+            for k in [k for k in os.environ if k.startswith('STORY_CTL_EFFORT_')]: del os.environ[k]
+            os.environ.update(keep)
+        self.assertEqual(sc.efforts({'implement': 'gen', 'review': 'gen', 'investigate': 'gen'}), {'gen': 'high'})
+        import io, contextlib
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(sc.efforts({'investigate': 'gen', 'implement': 'gen'}), {})     # first role wins, with a warning
+            sc.efforts({'implement': 'gen2', 'review': 'gen2'})                                 # equal efforts warn too
+        self.assertIn('gen is both investigate and implement', err.getvalue()); self.assertIn('gen2 is both implement and review', err.getvalue())
+        old = (sc.G.a, sc.G.effort)
+        try:
+            sc.G.a = argparse.Namespace(cap=300); sc.G.effort = {'implement': 'high'}
+            c = sc.copilot_cmd('implement', 'p', 'sid', [])
+            self.assertEqual(c[c.index('--reasoning-effort') + 1], 'high')
+            self.assertNotIn('--reasoning-effort', sc.copilot_cmd('investigate', 'p', 'sid', ['write']))
+        finally:
+            sc.G.a, sc.G.effort = old
+
+    def test_chat_passes_custom_agents_to_its_worker(self):
+        old = sc.G.a
+        try:
+            base = dict(fake=None, no_open=False, log=None, no_log=False)
+            sc.G.a = argparse.Namespace(agents='investigate,implement,review', explain_agent='explain', **base)
+            self.assertEqual(sc.passthrough(), [])
+            sc.G.a = argparse.Namespace(agents='inv2,imp2,rev2', explain_agent='exp2', **base)
+            self.assertEqual(sc.passthrough(), ['--agents', 'inv2,imp2,rev2', '--explain-agent', 'exp2'])
+        finally:
+            sc.G.a = old
 
     def test_impl_incomplete(self):
         self.assertEqual(sc.impl_incomplete(IMPL), '')
