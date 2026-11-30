@@ -10,7 +10,7 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | implement | v3.16 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | review | v3.38 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | explain | v1.11 | GPT-6 Luna |
-| spec | v1.26 | Claude Opus 5.5, fallback GPT-6.1 Sol |
+| spec | v1.27 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
 ## 2026-11-29
@@ -26,6 +26,18 @@ Every change was tested before and after with headless Copilot CLI runs on publi
   - **Seeded defects:** Gemini 4 Neon planted three subtle defects, which the existing tests did not catch, in passing implementations of two other hard stories (balance sync, preventing lost updates). Sol caught 5 of 6 plus 1 partly, Opus 5 of 6; both gave the right verdict on both.
   - **Decision:** review stays on Sol. Opus does not catch more defects overall and does not make the verdict more reliable, at 2–4× the credits per review. Its one clear edge, element order in responses, is better handled by a contract or snapshot test (see Known limits). Sonnet is not worth it as a reviewer.
   - The seeded implementations were written by Sonnet, so this does not isolate Sol reviewing its own code; on the Sol-written BANK-401 diffs, Sol and Opus approved broken diffs equally often.
+
+- **spec v1.27: request and response mapping for the analyst.** Analysts found the single Field mapping table hard to use: it was organised by what the screen shows, and the inputs each downstream call needs were only in the engineer section. The analyst part now starts, right after In short, with three tables: (1) our API request: what the UI sends; (2) request mapping: one table per downstream call, in call order, one row per request field with where it comes from (our API request, our stored data, an earlier call's response, worked out, a setting) and "Have it today?" (Yes, after call N, needs another team, Missing); (3) response mapping: our API response field, then the downstream field and API that fill it, types, how it is filled and what happens when it is empty.
+  - **Test:** v1.27 on Opus on the three independently written cases (nx1 twice), against the v1.26 Opus spec of each case, anonymised; graded blind by Gemini 4 Neon (a third model family) and by Claude Opus.
+
+    | Case | Gemini: request side v1.26 → v1.27 | Gemini: overall v1.26 → v1.27 | Traps (of 12, partly = ½) v1.26 → v1.27 | Opus prefers |
+    |---|---|---|---|---|
+    | nx1 run 1 | 3 → 8 | 7 → 6 | 11.5 → 10 | v1.26 |
+    | nx1 run 2 | 3 → 9 | 6 → 9 | 11 → 11 | v1.27 |
+    | nx2 | 4 → 9 | 7 → 9 | 11.5 → 12 | v1.27 |
+    | nx3 | 4 → 9 | 6 → 8 | 10 → 9.5 | v1.27 |
+
+  - Response mapping and readability also rose for both graders in every case (Gemini 7–8 → 9). The one loss, nx1 run 1, was a design fault (calling the enrichment service on every page load), not the layout; the second nx1 run designed it correctly and caught the same traps. Credits per spec unchanged (68–78 against 60–79).
 
 - **spec v1.26: spec runs on Claude Opus 5.5 (fallback GPT-6.1 Sol), and the reply starts with the spec itself.**
   - **Claude against Sol and Luna** (spec v1.25, 2 runs per model on the three independently written cases, 24 specs anonymised and ranked eight at a time). Because a grader may favour its own model family, three graders from three families ranked the same 24 specs: Claude Opus 5.5, GPT-6.1 Sol and Gemini 4 Neon. Average overall score out of 10:
