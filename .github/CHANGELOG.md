@@ -13,6 +13,15 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
+## 2026-12-02
+
+- **implement v3.17, expected behaviour as criteria and reuse of project classes: tested, not adopted.** New test on real history: merged bug-fix pull requests from Apache Fineract (Java/Spring, banking), made after the models' training cutoff, run on a snapshot of the commit before the fix with the original issue text as input and network access to the project blocked. The pull request's own tests are hidden tests: pass means they pass on the agent's code. v3.16 passed 16 of 20 runs on 10 cases; the 4 failures were 2 cases, both runs each.
+  - **Change:** two bullets in Act. (1) When the task describes expected behaviour instead of listing acceptance criteria, treat each scenario and value as a criterion and check the tests against all of them before the report. (2) Use the project's existing classes and wrappers rather than a new dependency or bean for the same job, and keep every existing code path working.
+  - **Calculation fix with two causes:** v3.16 0 of 2, v3.17 1 of 2. The failing runs fixed one cause and their own tests passed.
+  - **Password-history fix:** 0 of 2 on both. v3.17 kept the existing pre-hashed path that v3.16 broke, but still added a framework password encoder instead of extending the project's own wrapper, which the hidden tests need.
+  - **Two cases that already passed:** still passed (1 run each).
+  - **Decision:** not adopted. 1 of 2 against 0 of 2 is within noise, and the bullets add about 90 words to every run. Cost about 290 credits.
+
 ## 2026-11-29
 
 - **Effort for implement and review: high stays the default (controller v1.13).** 4 pairs of BANK-401, the refactor that must keep the API unchanged, through the controller with the same simulated developer; each pair ran the story once with implement and review at medium and once at high, on fresh clones. Each pair's code was graded blind by Claude Opus 5.5.
