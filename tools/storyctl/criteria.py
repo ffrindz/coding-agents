@@ -25,14 +25,15 @@ def parse_criteria(story):
     return '\n'.join(out)
 
 # Acceptance criteria as copied from Jira (or anywhere): numbered as AC1:, AC2:, ... without a model.
-AC_HEAD_RE = re.compile(r'^\s*(?:h[1-6]\.\s*|#{1,6}\s+)?[*_]{0,2}\s*(?:acceptance\s+criteri(?:a|on)s?|a\.?c\.?s?)\b(?!\s*[#-]?\s*\d)[^:\n]{0,30}?[*_]{0,2}\s*(?::\s*(.*))?$', re.I)
+SYM = r'(?:[\u2600-\u27BF\u2B00-\u2BFF\U0001F000-\U0001FAFF][\uFE0F\u200D\U0001F3FB-\U0001F3FF]?\s*)?'   # one leading emoji, such as ✅ or 📘 (not bullets or arrows)
+AC_HEAD_RE = re.compile(r'^\s*(?:h[1-6]\.\s*|#{1,6}\s+)?' + SYM + r'[*_]{0,2}\s*' + SYM + r'(?:acceptance\s+criteri(?:a|on)s?|a\.?c\.?s?)\b(?!\s*[#-]?\s*\d)[^:\n]{0,30}?[*_]{0,2}\s*(?::\s*(.*))?$', re.I)
 
 END_WORDS = (r'definition\s+of\s+(?:done|ready)|dod|dor|notes?|technical\s+notes|tech\s+notes|implementation\s+notes|'
              r'out\s+of\s+scope|non[- ]goals?|dependencies|assumptions|risks?|designs?|mock-?ups?|attachments?|'
              r'description|background|context|test(?:ing)?\s+notes|qa\s+notes|open\s+questions|questions|links?|'
              r'resources|story\s+points|scope|summary|user\s+story|story|tasks?|sub-?tasks?|comments?|activity')
 
-END_RE = re.compile(r'^\s*(?:h[1-6]\.\s*.*|#{1,6}\s+[*_]{0,2}(?:' + END_WORDS + r')\b.*|[*_]{0,2}(?:' + END_WORDS + r')[*_]{0,2}\s*:?\s*[*_]{0,2})$', re.I)
+END_RE = re.compile(r'^\s*(?:h[1-6]\.\s*.*|#{1,6}\s+' + SYM + r'[*_]{0,2}' + SYM + r'(?:' + END_WORDS + r')\b.*|' + SYM + r'[*_]{0,2}' + SYM + r'(?:' + END_WORDS + r')[*_]{0,2}\s*:?\s*[*_]{0,2})$', re.I)
 
 LABEL_RE = re.compile(r'^\s*[*_]{0,2}(?:AC|acceptance\s+criteri(?:a|on)|criteri(?:a|on)|scenario|req(?:uirement)?)\s*[#-]?\s*\d+[*_]{0,2}\s*(?:[:.)\-–—]\s*[*_]{0,2}\s*|\s+)(.*)$', re.I)
 

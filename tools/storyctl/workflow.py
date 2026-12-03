@@ -57,8 +57,15 @@ def workflow(story, criteria, base_desc, INV, IMP, REV):
         G.cur['rev'] = rev
         v, bad = verdict_check(rev, sum(1 for l in criteria.splitlines() if AC_RE.match(l)))
         G.cur['verdicts'].append(verdict_line(rev).replace('- **Verdict:** ', '') if v else f'invalid ({bad})')
-        if v is None:
-            stop_with(f'Stopped — the round {n} review report has no valid verdict ({bad}), so no further edits were made; see the last review')
+        if v is None:                           # one retry: show review its own report and the problem
+            rev, _ = run_agent(REV, rev_task + impl + answers_block() + inv_block + f'\n\nYour previous review report, below, could not be used: {bad}. '
+                               'Check it, then reply with one corrected report whose verdict follows your instructions and agrees with its Criteria and Findings lines.\n\n' + rev,
+                               f'review-r{n}b', True)
+            G.cur['rev'] = rev
+            v, bad2 = verdict_check(rev, sum(1 for l in criteria.splitlines() if AC_RE.match(l)))
+            G.cur['verdicts'][-1] = (verdict_line(rev).replace('- **Verdict:** ', '') if v else f'invalid ({bad2})') + f' (after one retry: {bad})'
+            if v is None:
+                stop_with(f'Stopped — the round {n} review report has no valid verdict ({bad}; after one retry: {bad2}), so no further edits were made; see the last review')
         en = edit_norm(rev)
         asks = v == 'Needs answers' or (v == 'Request changes' and has_questions(rev))
         if v == 'Approve':

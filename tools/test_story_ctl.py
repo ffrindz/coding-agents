@@ -203,10 +203,11 @@ class Flow(unittest.TestCase):
         for name, rep in bad.items():
             with self.subTest(name):
                 shutil.rmtree(self.state, ignore_errors=True)
-                self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=rep, implement_2=IMPL)
+                self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=rep, review_2=rep, implement_2=IMPL)
                 seq = self.run_ctl(['go', 'anything'])
-                self.assertEqual(seq, ['investigate', 'implement', 'review'], name)
-                self.assertIn('no valid verdict', self.final)
+                self.assertEqual(seq, ['investigate', 'implement', 'review', 'review'], name)
+                self.assertIn('no valid verdict', self.final); self.assertIn('after one retry', self.final)
+                self.assertIn('could not be used', self.prompts('review')[1])
 
     # --- fix 3: early stop only without questions, numbers kept ---
     def test_same_edits_stop_early(self):
@@ -267,9 +268,48 @@ class Flow(unittest.TestCase):
         self.assertIn('AC1: a\nAC2: b\nAC3: c', self.prompts('review')[0])
 
     def test_approve_counting_too_few_criteria(self):
-        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=review('Approve — 1 of 1 criteria met; blockers: 0.'))
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=review('Approve — 1 of 1 criteria met; blockers: 0.'),
+                    review_2=review('Approve — 1 of 1 criteria met; blockers: 0.'))
         self.run_ctl(['go'])
-        self.assertIn('no valid verdict (Approve counting 1 criteria, but the story has 2)', self.final)
+        self.assertIn('no valid verdict (Approve counting 1 criteria, but the story has 2;', self.final)
+
+    # --- v1.14: verdict checked against the Criteria and Findings lines, one retry ---
+    def crit_review(self, verdict, ac2, findings='none'):
+        return review(verdict).replace('  - AC2: Met', f'  - AC2 — {ac2} — code `Foo.java:1`').replace('- **Findings:** none', f'- **Findings:** {findings}')
+
+    def test_documentation_criterion_does_not_stop_approve(self):
+        rep = self.crit_review('Approve — 1 of 2 criteria met; blockers: 0; AC2 left to the documentation agent.', '**Left to the documentation agent**')
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=rep)
+        self.assertEqual(self.run_ctl(['go']), ['investigate', 'implement', 'review'])
+        self.assertIn('Result:** Approved', self.final)
+
+    def test_approve_with_unmet_criterion_retries_once_then_approves(self):
+        for res in ('**Partial**', 'Met, untested', 'Not met', "Can't tell"):
+            with self.subTest(res):
+                shutil.rmtree(self.state, ignore_errors=True)
+                self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=self.crit_review('Approve — 2 of 2 criteria met; blockers: 0.', res), review_2=APPROVE)
+                self.assertEqual(self.run_ctl(['go']), ['investigate', 'implement', 'review', 'review'])
+                self.assertIn('Result:** Approved', self.final)
+                self.assertIn('Approve while AC2 is', self.prompts('review')[1])
+                self.assertIn('**Rounds:** 1 implement + review round', self.final)
+
+    def test_approve_with_blocker_finding_is_invalid(self):
+        bad = self.crit_review('Approve — 2 of 2 criteria met; blockers: 0.', 'Met', findings='`blocker` — `Foo.java:3` — drops the 404 — breaks AC2')
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=bad, review_2=bad)
+        self.assertEqual(self.run_ctl(['go']), ['investigate', 'implement', 'review', 'review'])
+        self.assertIn('Approve with 1 blocker finding(s)', self.final); self.assertNotIn('Result:** Approved', self.final)
+
+    def test_retry_that_requests_changes_continues_the_rounds(self):
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=self.crit_review('Approve — 2 of 2 criteria met; blockers: 0.', 'Partial'),
+                    review_2=RC, implement_2=IMPL, review_3=APPROVE)
+        self.assertEqual(self.run_ctl(['go']), ['investigate', 'implement', 'review', 'review', 'implement', 'review'])
+        self.assertIn('return 404 for an unknown id', self.prompts('implement')[1]); self.assertIn('Result:** Approved', self.final)
+
+    def test_failed_retry_never_approves(self):
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=self.crit_review('Approve — 2 of 2 criteria met; blockers: 0.', 'Partial'),
+                    review_2=APPROVE, review_2_exit='1', review_3=APPROVE, review_3_exit='1')
+        self.run_ctl(['go'])
+        self.assertIn('review step failed twice', self.final); self.assertNotIn('Result:** Approved', self.final)
 
     def test_failed_review_never_approves(self):
         self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=APPROVE, review_1_exit='1', review_2=APPROVE)
@@ -1106,6 +1146,9 @@ class Helpers(unittest.TestCase):
         self.assertEqual(n(STORY), 'AC1: the list shows the thing\nAC2: an unknown id returns 404')
         for t in ('go', 'how do I use this?', ''):
             self.assertEqual(n(t), '')
+        emoji = JIRA.replace('h3. Acceptance Criteria', '✅ Acceptance Criteria').replace('h3. Notes', '📘 Notes')
+        self.assertEqual(sc.number_criteria(emoji)[1], sc.number_criteria(JIRA)[1])
+        self.assertEqual(sc.number_criteria(JIRA.replace('h3. Acceptance Criteria', '## ✅ **Acceptance Criteria**'))[1], sc.number_criteria(JIRA)[1])
         self.assertTrue(sc.number_criteria(JIRA)[2]); self.assertFalse(sc.number_criteria('shows 10\n404 for unknown')[2])
 
     def test_parse_criteria(self):
@@ -1114,6 +1157,27 @@ class Helpers(unittest.TestCase):
 
     def test_verdicts(self):
         self.assertEqual(sc.verdict_check(APPROVE), ('Approve', ''))
+        # v1.14: Criteria lines in the formats review writes
+        rep = ('- **Verdict:** Approve — 2 of 3 criteria met; blockers: 0.\n- **Criteria:**\nAC1 — **Met** — code [A.java:1](A.java#L1)\n'
+               '- `AC2` — Met — test `B.spec.ts:4`\n  - **AC3:** Left to the documentation agent — none\n- **Findings:** none')
+        self.assertEqual(sc.criteria_results(rep), [(1, 'Met'), (2, 'Met'), (3, 'Left to the documentation agent')])
+        self.assertEqual(sc.verdict_check(rep, 3), ('Approve', ''))
+        self.assertIsNone(sc.verdict_check(rep.replace('Left to the documentation agent', 'Met, untested'), 3)[0])
+        self.assertIsNone(sc.verdict_check(rep.replace('- **Findings:** none', '- **Findings:**\n  - `blocker` — x'), 3)[0])
+        self.assertEqual(sc.verdict_check(rep.replace('- **Findings:** none', '- **Findings:** `should-fix` — no blocker here'), 3)[0], 'Approve')
+        self.assertEqual(sc.verdict_check(rep.replace('Left to the documentation agent', 'Out of scope by your answer'), 3)[0], 'Approve')
+        self.assertEqual(sc.criteria_results('- **Verdict:** Approve\n- **Findings:** none'), [])
+        # Opus review findings: bold blockers, exempt phrases only at the start, untested wording, "blocker: none"
+        for f in ('- **Findings:**\n  - **blocker** — [A.java:3](A.java#L3) — x', '- **Findings:** **Blocker:** x'):
+            self.assertIsNone(sc.verdict_check(rep.replace('- **Findings:** none', f), 3)[0], f)
+        self.assertEqual(sc.verdict_check(rep.replace('- **Findings:** none', '- **Findings:** blocker: none'), 3)[0], 'Approve')
+        for res in ('Partial; rest deferred to a follow-up', 'Not met; dropped by implement', 'Not met (excluded rows still shown)',
+                    'Partial; docs left to the documentation agent', 'Met; untested', 'Met (untested)', 'Met partially'):
+            self.assertIsNone(sc.verdict_check(rep.replace('Left to the documentation agent', res), 3)[0], res)
+        self.assertEqual(sc.number_criteria('Story: x\n\nAcceptance criteria:\n• shows 10\n• Scope\n• 404 for unknown\n')[1].count('AC'), 3)
+        self.assertIsNone(sc.END_RE.match('• Scope')); self.assertIsNone(sc.END_RE.match('→ Summary')); self.assertIsNone(sc.AC_HEAD_RE.match('• ACs'))
+        self.assertIsNotNone(sc.END_RE.match('📘 Background')); self.assertIsNotNone(sc.AC_HEAD_RE.match('✅ Acceptance Criteria'))
+        self.assertIsNotNone(sc.AC_HEAD_RE.match('✔️ Acceptance Criteria'))
         self.assertEqual(sc.verdict(RC_Q), 'Request changes')
         self.assertEqual(sc.verdict(NEEDS), 'Needs answers')
         self.assertIsNone(sc.verdict('- **Verdict:** Approved'))
