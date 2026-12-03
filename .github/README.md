@@ -45,6 +45,18 @@ Six GitHub Copilot custom agents for working on Angular + Java codebases (Maven 
 
 ## Workflow
 
+### Which flow to use
+
+Measured on merged Apache Fineract and Mifos web-app changes from October–November 2026, run on their pre-merge code with the maintainers' own tests hidden (see the changelog, 2026-12-03):
+
+| Task | Use | Why |
+|---|---|---|
+| A story with business rules or new logic | The full workflow: the story agent or `story-ctl` (investigate, implement, review) | Better than plain Copilot on 3 of 3 stories, at about 3.5× the credits and 5× the time. Investigate's plan supplied business rules plain Copilot missed; review's blockers caught real race defects in the new code. |
+| A small, clear bug fix | Plain Copilot or implement alone, without review | The agents fixed the same issues as plain Copilot (same passes, same failures) at more cost. Review caught 2 of 10 real defects and held up 3 of 4 correct fixes for test evidence. |
+| An investigate handoff that says the cause is unconfirmed | Run investigate again on GPT-6.1 Sol before implementing | Sol found causes of deep calculation bugs Luna missed, at about 15× the credits. |
+
+Whatever the flow, write each important rule in the ticket as a concrete example with values and the expected result. The fixes that failed were mostly scenarios from the issue that nobody turned into a test.
+
 ### Coding a story: investigate → implement → review
 
 1. **investigate:** paste the story or defect (with its acceptance criteria). It replies with a handoff.
@@ -164,6 +176,7 @@ Chosen by measured quality first, then credits and time per correct result (head
 ## Known limits
 
 - **Response order in refactors:** reviews rarely catch a refactor that changes the order of items in an API response (Sol never did; Claude Opus 5.5 found it in 2 of 4 reviews and still approved).
+- **Missing behaviour:** review finds defects in the code that is there (5 of 6 planted defects, real race defects in story runs) far more often than required behaviour that is missing (2 of 10 real defects, where the fix skipped a scenario from the issue). Three prompt versions and Claude Opus 5.5 did no better. Don't treat Approve as proof that every scenario in the ticket works: test the ticket's own examples.
 - **Review model:** review stays on Sol. Claude Opus 5.5 as reviewer caught the same planted defects (5 of 6 each) and gave the right verdict as often, at 2–4× the credits. For refactors that must keep the API unchanged, compare recorded responses before and after (a contract or snapshot test).
 - **Circular dependencies in spec:** spec finds a way into calls that need each other's values when one exists (a lookup by a value we hold), but may not say when there is no way in: it can mark one row "Missing" and the other "Blocked on" the first. Check "Blocked on" rows that point at each other. Rules that made spec look for loops fixed this but made it add calls that create loops where none exist (spec v1.30–v1.31, not adopted).
 - **Code quality:** prompt rules did not make review find duplication or null-handling bugs. Use build tools (Checkstyle, PMD, SpotBugs, ESLint, ArchUnit): implement runs the full build and review will not approve without it, so build rules are enforced automatically.

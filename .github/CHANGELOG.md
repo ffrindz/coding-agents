@@ -52,6 +52,8 @@ Every change was tested before and after with headless Copilot CLI runs on publi
   - **Criteria headings with an emoji** (for example "✅ Acceptance Criteria") are now found; bullets and arrows are not taken for headings.
   - **Tests:** 5 new workflow tests and new parser checks; 97 pass. Checked on the 7 real review reports from the story test: only the wrongly stopped one changes. A Claude Opus review found 4 bugs in the first version (bold blockers missed, an exempt phrase anywhere in a result accepted, the retry counted as a round, bullets taken for emoji), all fixed with tests.
 
+- **Where the story controller's advantage came from (saved runs, no new runs).** Chargeback undo: the three business rules plain Copilot missed were all in investigate's plan (7 credits). Scheduler pause and resume: the two decisive fixes (resume cannot clear a job that is running; recovery is saved before replayed jobs fire) came from review blockers in rounds 1 and 2, real race defects in implement's code. Savings charge history: both. Review is about 40% of the controller's credits per story. README: new "Which flow to use" section and a known limit on missing behaviour.
+
 ## 2026-12-02
 
 - **implement v3.17, expected behaviour as criteria and reuse of project classes: tested, not adopted.** New test on real history: merged bug-fix pull requests from Apache Fineract (Java/Spring, banking), made after the models' training cutoff, run on a snapshot of the commit before the fix with the original issue text as input and network access to the project blocked. The pull request's own tests are hidden tests: pass means they pass on the agent's code. v3.16 passed 16 of 20 runs on 10 cases; the 4 failures were 2 cases, both runs each.
