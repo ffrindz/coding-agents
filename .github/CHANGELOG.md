@@ -13,6 +13,25 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
+## 2026-12-03
+
+- **Real-history test widened: 35 more cases, including Angular.** 20 more merged Apache Fineract bug fixes and 15 from the Mifos X web app (Angular, Jest), the front end for Fineract. All from October–November 2026, with the public issue text as input. Investigate got the issue with root-cause sections deleted. Each fix's own tests are the hidden tests; each fails before the fix and passes after.
+  - **investigate v3.20 (GPT-6 Luna), 2 runs per case:** right cause and location in 58 of 70 runs, partly right in 8, missed in 4. The two runs on a case always agreed. The non-passes came from two habits: saying a reproduction was needed without running one, and leaving one of the issue's listed symptoms unexplained when it had several. About 1.7 credits per run.
+  - **investigate on GPT-6.1 Sol (high), 8 hardest cases × 2:** found both causes of a two-cause calculation bug that Luna never fully found, and one of the two changes in another calculation fix Luna missed. No better on misleading or vague issues. About 39 credits per run, 15 times Luna. Luna stays the default; re-running on Sol is worth it when Luna's handoff says the cause is unconfirmed.
+
+- **investigate v3.21, symptom check and reproduction test: tested, not adopted.** Two arms on 16 cases (8 that v3.20 missed or got partly right, 8 it got right) × 2 runs. A (read-only): check every listed symptom against the cause, and specify a reproduction test for implement. B: A plus one temporary reproduction test that investigate writes, runs and deletes.
+  - **Hard cases:** no case changed from miss or partial to right in either arm. B found a missing cause in one run each on two cases. No regressions on the 8 controls.
+  - **Uptake:** the reproduction spec appeared in 7 of 32 handoffs for A and 15 of 32 for B. B wrote a temporary test in 10 of 32 runs, never on the two cases it was aimed at, and always cleaned up. When it did, the test used the issue's own values and failed as expected.
+  - **Decision:** not adopted. A adds about 120 words and B about 160 for no change in the result. Cost 151 credits.
+
+- **review v3.38 on saved implement diffs.** 8 diffs from the Fineract test, 6 that fail the hidden tests and 2 that pass, each reviewed with the issue and implement's report. Review found none of the 6 real defects: it approved 4 failing diffs, and its 3 Request changes verdicts (2 on failing diffs, 1 on a passing one) were all about missing test evidence, not the defect. It judges the criteria by implement's own tests, so it shares their blind spots. About 32 credits per review. No prompt change yet.
+
+- **Agents against plain Copilot, same model.** 8 untouched cases (4 Fineract, 4 web), 1 run per arm: investigate (Luna) then implement (GPT-6.1 Sol, high), against Copilot with no custom agent on GPT-6.1 Sol (high), both given the full issue.
+  - **Hidden tests:** identical in every case. Both passed 4 and both failed the same 2. 2 cases were left out because the maintainers' tests depend on a choice the issue left open, and both arms chose the other way.
+  - **Cost and time:** agents 206 credits and about 12 minutes per case (implement's full suite run), plain Copilot 158 and about 3.5 minutes.
+  - **Regressions:** none in either arm. On the web cases the full Jest suite (about 2,500 to 3,500 tests) showed no new failures; one failure in the agents' run was a timing flake that passed 3 of 3 alone. On Fineract only the tests in the touched packages ran (2 to 46 per case), so that part is a weak check.
+  - On these issues the agents did not make fixes more correct; the shared failures were scenarios from the issue that neither arm turned into a test. One run per arm: a small difference would not show.
+
 ## 2026-12-02
 
 - **implement v3.17, expected behaviour as criteria and reuse of project classes: tested, not adopted.** New test on real history: merged bug-fix pull requests from Apache Fineract (Java/Spring, banking), made after the models' training cutoff, run on a snapshot of the commit before the fix with the original issue text as input and network access to the project blocked. The pull request's own tests are hidden tests: pass means they pass on the agent's code. v3.16 passed 16 of 20 runs on 10 cases; the 4 failures were 2 cases, both runs each.
