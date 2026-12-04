@@ -58,12 +58,12 @@ def main(argv=None):
         G.pending = interrupted
         G.meta['resumed'] = G.meta.get('resumed', 0) + 1
         G.meta.setdefault('uid', run_id(os.path.abspath(G.S)))   # older runs: the same ID their log lines already get
-        json.dump(G.meta, open(os.path.join(G.S, 'meta.json'), 'w'))
+        write_json_atomic(os.path.join(G.S, 'meta.json'), G.meta)
         story, base_desc = G.meta['story_text'], G.meta['base_desc']
         INV, IMP, REV = G.meta['agents']; G.a.explain_agent = G.meta['explain_agent']; G.a.cap = G.meta['cap']
         if 'effort' not in G.meta:                # older runs: what this version uses
             G.meta['effort'] = efforts({'investigate': INV, 'implement': IMP, 'review': REV, 'explain': G.a.explain_agent})
-            json.dump(G.meta, open(os.path.join(G.S, 'meta.json'), 'w'))
+            write_json_atomic(os.path.join(G.S, 'meta.json'), G.meta)
         print(f'[story-ctl] resuming {G.S}' + (f' (the {interrupted["label"]} step was interrupted)' if interrupted else ''))
     else:
         if not G.a.story: ap.error('a story file is needed (or --resume, --report, --stats)')
@@ -89,7 +89,7 @@ def main(argv=None):
                 'story_name': os.path.basename(G.a.story), 'base_desc': base_desc, 'agents': [INV, IMP, REV],
                 'explain_agent': G.a.explain_agent, 'cap': G.a.cap, 'resumed': 0, 'uid': os.urandom(8).hex(),
                 'effort': eff}
-        json.dump(G.meta, open(os.path.join(G.S, 'meta.json'), 'w'))
+        write_json_atomic(os.path.join(G.S, 'meta.json'), G.meta)
         if not G.a.step:                          # the chat checks this itself, under the same lock, before it starts a run
             with start_lock():
                 other, ost = active_run(exclude=G.S)

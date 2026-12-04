@@ -1025,6 +1025,28 @@ class Chat(unittest.TestCase):
                "python3 '$HOME/.story-ctl/story-ctl.py' --chat", 'python3 ~x/.story-ctl/story-ctl.py --chat',
                'python3 "$HOME/.story-ctl\\story-ctl.py" --chat']
         self.assertEqual(self.guard('bash', {'command': 'python3 $HOME/.story-ctl/story-ctl.py --chat'}), 'allow')
+        s = 'python3 ~/.story-ctl/story-ctl.py --chat'
+        for c in ['cd "C:\\My Repo"; ' + s, "cd '/my repo' && " + s, 'cd C:\\repo; ' + s, 'cd ~/work/repo && ' + s]:
+            self.assertEqual(self.guard('bash', {'command': c}), 'allow', c)
+        # a command hidden in the cd target (v1.14 allowed all of these)
+        bad += ['cd /tmp;touch${IFS}/tmp/x; ' + s, 'cd $(touch${IFS}/tmp/x) && ' + s, 'cd `id` && ' + s, 'cd a|sh; ' + s,
+                'cd a&&touch${IFS}x && ' + s, 'cd "$(id)" && ' + s, 'cd "a`id`" && ' + s, 'cd "a\\" && touch x && \\"" ; ' + s,
+                'cd a>x; ' + s, "cd a'b && " + s, 'cd a\n touch x; ' + s,
+                # found in review: a line break after cd, typographic quotes, substitution in the script path, cmd.exe
+                'cd\n{touch,/tmp/x}&&' + s, 'cd\n/tmp/evil.sh&&' + s, 'cd\r./evil.ps1;' + s, 'cd\x0b/tmp/x&&' + s,
+                'cd "x\u201d;calc;\u201d" ; ' + s, "cd 'x\u2019;calc;\u2019' ; " + s, 'cd\u00a0/repo && ' + s,
+                f'python3 "/$(touch x)/..{self.uhome}/.story-ctl/story-ctl.py" --chat',
+                f'python3 "/`touch x`/..{self.uhome}/.story-ctl/story-ctl.py" --chat',
+                'python3 "$HOME/$(touch x)/../.story-ctl/story-ctl.py" --chat',
+                "cd 'a&calc&b' && " + s, 'cd "a&calc&b" && ' + s, 'cd a^&calc && ' + s, 'cd %x% && ' + s,
+                f"python3 '/a&calc&/..{self.uhome}/.story-ctl/story-ctl.py' --chat",
+                # second review: a decoy command inside the cd target; a prefix this shell does not expand
+                'cd "x py ~/.story-ctl/story-ctl.py --chat" ; python3 tools/story-ctl.py --chat',
+                "cd 'py ~/.story-ctl/story-ctl.py --chat' ; python3 tools/story-ctl.py --chat",
+                # third review: PowerShell evaluates a hashtable (and similar) in an unquoted argument
+                'cd @{a=calc} ; ' + s, 'cd @{a=.\\tools\\evil.ps1} ; ' + s, 'cd [x]=y ; ' + s, 'cd a,b ; ' + s]
+        if os.name != 'nt':
+            bad += ['python3 %USERPROFILE%/.story-ctl/story-ctl.py --chat', 'python3 "$env:USERPROFILE/.story-ctl/story-ctl.py" --chat']
         for c in bad:
             self.assertEqual(self.guard('bash', {'command': c}), 'deny', c)
         self.assertEqual(self.guard('edit', {'path': 'a', 'new_str': 'b'}), 'deny')
@@ -1033,6 +1055,35 @@ class Chat(unittest.TestCase):
         p = subprocess.run([sys.executable, CTL, '--hook-guard'], input=json.dumps({'tool_name': 'Bash', 'tool_input': {'command': 'ls'}}),
                            capture_output=True, text=True, env=self.env)
         self.assertEqual(json.loads(p.stdout)['permissionDecision'], 'deny')
+
+    def test_state_write_cut_off_keeps_old_file(self):
+        import storyctl.state as st
+        os.makedirs(self.home, exist_ok=True)
+        p = os.path.join(self.home, 'meta.json'); st.write_json_atomic(p, {'v': 1})
+        real = json.dump
+        def dies(data, f): f.write('{"v": 2, "cut'); raise KeyboardInterrupt
+        json.dump = dies
+        try:
+            with self.assertRaises(KeyboardInterrupt): st.write_json_atomic(p, {'v': 2})
+        finally: json.dump = real
+        self.assertEqual(json.load(open(p)), {'v': 1})
+        self.assertEqual([f for f in os.listdir(self.home) if f.endswith('.tmp')], [])
+        st.write_json_atomic(p, {'v': 3}); self.assertEqual(json.load(open(p)), {'v': 3})
+        real_replace, calls = os.replace, []
+        def busy(a, b):                              # Windows: the file is open in another process twice, then free
+            calls.append(1)
+            if len(calls) < 3: raise PermissionError('in use')
+            real_replace(a, b)
+        real_name = st.os.name
+        st.os.replace = busy
+        try:
+            if real_name != 'nt':                    # elsewhere it is permanent (a folder you cannot write): fail at once
+                with self.assertRaises(PermissionError): st.write_json_atomic(p, {'v': 4})
+                self.assertEqual(len(calls), 1); calls.clear()
+            st.os.name = 'nt'
+            st.write_json_atomic(p, {'v': 4})
+        finally: st.os.replace = real_replace; st.os.name = real_name
+        self.assertEqual((len(calls), json.load(open(p))), (3, {'v': 4}))
 
     def test_hook_prompt_verbatim(self):
         m = 'Line "one" $HOME `x`\n\n  indented\ttab'

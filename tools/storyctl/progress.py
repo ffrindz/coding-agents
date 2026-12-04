@@ -16,8 +16,7 @@ def set_status(state, **kw):
           'minutes': round(elapsed() / 60, 1), **kw}
     if G.LIVE and state == 'running':
         st['recent'] = activity_lines(G.LIVE['acts'])[-5:]; st['actions'] = len(G.LIVE['acts']); st['model'] = model_desc(G.LIVE.get('act'))
-    tmp = os.path.join(G.S, 'status.json.tmp')
-    json.dump(st, open(tmp, 'w')); os.replace(tmp, os.path.join(G.S, 'status.json'))
+    write_json_atomic(os.path.join(G.S, 'status.json'), st)
     try: write_progress(st)
     except (Exception, SystemExit) as e: print(f'[story-ctl] progress page not updated: {e!r}', file=sys.stderr)
 

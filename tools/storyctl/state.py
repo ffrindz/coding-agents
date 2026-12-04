@@ -13,7 +13,7 @@ class State:
 
 G = State()
 
-VERSION = '1.14'
+VERSION = '1.15'
 ENTRY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'story-ctl.py')   # the script the chat starts runs with
 
 READ_ONLY_DENY = ['write', 'shell(git push)', 'shell(git commit)', 'shell(git reset)', 'shell(git checkout)',
@@ -23,5 +23,20 @@ WRITE_DENY = ['shell(git push)']
 
 EFFORT_DEFAULT = {'implement': 'high', 'review': 'high'}   # what the agents were tested at; the others use the model's default
 EFFORT_LEVELS = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
+
+def write_json_atomic(path, data):
+    """Write JSON so a reader sees the old file or the new one, never a cut-off one (a write killed half way)."""
+    tmp = f'{path}.{os.getpid()}.tmp'                 # one per process: two writers never share a temporary file
+    try:
+        with open(tmp, 'w') as f: json.dump(data, f)
+        for i in range(20):
+            try: os.replace(tmp, path); break
+            except PermissionError:               # Windows: another process (a chat reading status, antivirus) has it open
+                if i == 19 or os.name != 'nt': raise
+                time.sleep(0.05)
+    except BaseException:
+        try: os.remove(tmp)
+        except OSError: pass
+        raise
 
 __all__ = [n for n in dir() if not n.startswith('__')]

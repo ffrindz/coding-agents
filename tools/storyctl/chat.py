@@ -22,7 +22,19 @@ CHAT_HELP = ('Paste a story with its acceptance criteria to start (straight from
              'or `stop`. Other messages: `status`, `resume` (continue the last stopped run in this repository), '
              '`stats`, `report`.')
 
-CHAT_CMD = re.compile(r'''^\s*(?:cd\s+\S+\s*(?:&&|;)\s*)?(?:python3?|py)(?:\s+-I)?\s+(?:"[^"]*story-ctl\.py"|'[^']*story-ctl\.py'|[^"'\s;&|<>`$()]*story-ctl\.py|\$HOME/[^"'\s;&|<>`$()]*story-ctl\.py|"\$env:[^"]*story-ctl\.py")\s+--chat\s*(?:2>&1)?\s*$''')
+# the optional cd target is one plain path: unquoted without shell metacharacters or quotes; double-quoted without $,
+# backticks or an escaped quote (so a shell cannot end the string later than this pattern does); or single-quoted.
+# & | < > ^ % are refused inside quotes too, because cmd.exe does not treat single quotes as quotes. Unquoted, only
+# plain path characters: PowerShell evaluates @{...}, [...] and similar arguments before cd sees them.
+CD_TARGET = r'''(?:"(?:[^"$`\\\n&|<>^%]|\\(?!"))*"|'[^'\n&|<>^%]*'|[\w.:/\\~+-]+)'''
+
+def unsafe_chars(cmd):
+    """True when the command holds a character a shell may read differently from CHAT_CMD: a line break or other
+    control character (a newline after cd starts a new command), whitespace other than space and tab, or a
+    typographic quote (PowerShell ends strings at them)."""
+    return any((ord(c) < 32 and c != '\t') or ord(c) == 127 or '‘' <= c <= '‟' or (c.isspace() and c not in ' \t')
+               for c in cmd)
+CHAT_CMD = re.compile(r'''^\s*(?:cd\s+''' + CD_TARGET + r'''\s*(?:&&|;)\s*)?(?:python3?|py)(?:\s+-I)?\s+(?P<script>"[^"]*story-ctl\.py"|'[^']*story-ctl\.py'|[^"'\s;&|<>`$()]*story-ctl\.py|\$HOME/[^"'\s;&|<>`$()]*story-ctl\.py|"\$env:[^"]*story-ctl\.py")\s+--chat\s*(?:2>&1)?\s*$''')
 
 READ_ONLY_TOOLS = {'read_bash', 'list_bash', 'get_terminal_output', 'read_powershell', 'list_powershell'}
 
@@ -44,22 +56,24 @@ def hook_prompt():
     json.dump({'sessionId': sid, 'prompt': prompt, 'cwd': d.get('cwd') or os.getcwd(), 'ts': time.time()}, open(tmp, 'w'))
     os.replace(tmp, os.path.join(home(), 'inbox', sid + '.json'))
 
-SCRIPT_ARG_RE = re.compile(r'''(?:python3?|py)(?:\s+-I)?\s+("[^"]*"|'[^']*'|\S+)\s+--chat''')
-
-def trusted_script(cmd):
-    """True when the --chat command runs the installed controller (~/.story-ctl/story-ctl.py, or the one in
-    $STORY_CTL_HOME), not another file of the same name."""
-    m = SCRIPT_ARG_RE.search(cmd)
-    if not m: return False
-    tok = m.group(1); q = tok[0] if tok[:1] in ('"', "'") else ''
+def trusted_script(tok):
+    """True when the script token CHAT_CMD matched (the one the shell runs, never text found elsewhere in the
+    command) is the installed controller (~/.story-ctl/story-ctl.py, or the one in $STORY_CTL_HOME)."""
+    q = tok[0] if tok[:1] in ('"', "'") else ''
     if os.name != 'nt' and '\\' in tok: return False     # a backslash is part of the file name there, not a separator
     path = tok[1:-1] if q else tok
-    # what a shell would expand: ~ only unquoted; $HOME, ${HOME} and $env:USERPROFILE unquoted or in double quotes
-    pres = [] if q == "'" else ['$env:USERPROFILE', '%USERPROFILE%', '${HOME}', '$HOME'] + ([] if q else ['~'])
+    # only prefixes the shell on this system expands (unquoted or in double quotes; ~ only unquoted): bash and zsh
+    # leave $env:USERPROFILE and %USERPROFILE% as a relative path, PowerShell leaves %USERPROFILE% (and ~ for
+    # native programs in some versions); cmd.exe is not a supported shell
+    pres = [] if q == "'" else (['$env:USERPROFILE', '${HOME}', '$HOME'] if os.name == 'nt' else ['${HOME}', '$HOME'] + ([] if q else ['~']))
+    rest = path
     for pre in pres:
         if path.startswith(pre) and (len(path) == len(pre) or path[len(pre)] in '/\\'):
             base = (os.environ.get('USERPROFILE') if 'USERPROFILE' in pre else None) or os.path.expanduser('~')
-            path = base + path[len(pre):]; break
+            rest = path[len(pre):]; path = base + rest; break
+    # beyond the known prefix: no substitution or expansion ($(), backticks, %VAR%) and no .. that normpath would
+    # fold away while the shell still runs what sits before it
+    if re.search(r'[$`^%&|<>]', rest) or '..' in re.split(r'[\\/]', rest): return False
     def norm(x):
         return os.path.normcase(os.path.normpath(x))
     homes = {os.path.expanduser('~'), os.environ.get('HOME') or '', os.environ.get('USERPROFILE') or ''} - {''}
@@ -75,7 +89,8 @@ def hook_guard():
         try: args = json.loads(args)
         except ValueError: args = {'command': args}
     cmd = (args or {}).get('command') if isinstance(args, dict) else None
-    if name in READ_ONLY_TOOLS or (isinstance(cmd, str) and CHAT_CMD.match(cmd) and trusted_script(cmd)):
+    m = CHAT_CMD.match(cmd) if isinstance(cmd, str) and not unsafe_chars(cmd) else None
+    if name in READ_ONLY_TOOLS or (m and trusted_script(m.group('script'))):
         print('{}'); return
     print(json.dumps({'permissionDecision': 'deny', 'permissionDecisionReason':
                       'The story agent may only run the story-ctl --chat command shown in its instructions.'}))
@@ -163,9 +178,8 @@ def launch(args, run):
         kw['creationflags'] = 0x00000008 | 0x00000200      # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     else:
         kw['start_new_session'] = True
-    tmp = os.path.join(run, 'status.json.tmp')                # written before the worker starts, so it never overwrites the worker's
-    json.dump({'state': 'starting', 'pid': None, 'updated': time.time(), 'step': 'starting'}, open(tmp, 'w'))
-    os.replace(tmp, os.path.join(run, 'status.json'))
+    # written before the worker starts, so it never overwrites the worker's
+    write_json_atomic(os.path.join(run, 'status.json'), {'state': 'starting', 'pid': None, 'updated': time.time(), 'step': 'starting'})
     p = subprocess.Popen([sys.executable, ENTRY, *args], **kw)
     open(os.path.join(run, 'worker.pid'), 'w').write(str(p.pid))
     return p
@@ -195,7 +209,7 @@ def chat():
         print(ch['last_out']); return                       # the same message again: same answer, nothing re-run
     out = chat_reply(ch, msg)                   # exactly as typed; only command words are compared stripped
     ch.update(last_ts=ts, last_out=out)
-    json.dump(ch, open(cf, 'w'))
+    write_json_atomic(cf, ch)
     print(out)
 
 def active_run(exclude=None):
@@ -231,7 +245,7 @@ def abandon(run, st):
     with open(os.path.join(run, 'journal.jsonl'), 'a') as f:
         f.write(json.dumps({'type': 'end', 'result': 'Set aside for a new story in the same repository', 'resumable': True, 'by_reply': False}) + '\n')
     st.update(state='ended', result='Set aside for a new story in the same repository', resumable=True, updated=time.time())
-    json.dump(st, open(os.path.join(run, 'status.json'), 'w'))
+    write_json_atomic(os.path.join(run, 'status.json'), st)
 
 def chat_start(ch, msg, word):
     """Start a story from a pasted message: criteria numbered as AC1:, AC2:, ... first if they are not."""
