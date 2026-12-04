@@ -1103,9 +1103,7 @@ def sc_status(run):
     return json.load(open(os.path.join(run, 'status.json')))
 
 def sc_alive(pid):
-    if not pid: return False
-    try: os.kill(int(pid), 0); return True
-    except OSError: return False
+    return sc.pid_alive(pid)            # the controller's own check, which also works on Windows
 
 
 @unittest.skipIf(sc is None, 'controller not importable')
