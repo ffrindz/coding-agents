@@ -13,6 +13,24 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
+## 2026-12-06
+
+- **review on other models: tested, not adopted.** Same review v3.38 and saved diffs with a verified real defect from the Fineract and web-app test. Graded blind: Gemini 4 Neon for GPT and Claude reviews, Claude Opus 5.5 when a Gemini model was compared.
+  - **GPT-6.2 Sol, all 14 diffs (10 defective, 4 correct):** caught 1 of 10 defects plus 1 partly (6.1: 2). Approved 1 defective diff (6.1: 6), mostly by asking for proof rather than naming the defect. Held up 3 of 4 correct diffs, as 6.1 did. Same credits (398 vs 397), and every report passes story-ctl's verdict checks. It is the replacement for when GPT-6.1 Sol is retired.
+  - **5 defective diffs plus 1 correct, all graded by Opus:**
+
+    | Model | Caught | Defective approved | Correct approved | Credits per review |
+    |---|---|---|---|---|
+    | GPT-6.1 Sol | 1 | 3 | yes | about 29 |
+    | GPT-6.2 Sol | 0 + 2 partly | 1 | yes | about 29 |
+    | Gemini 4 Neon | 2 + 2 partly | 2 | yes | about 100 |
+    | GPT-6.2 Astra | 2 | 1 | yes | about 89 |
+
+    Astra was the only model to name the real cause of one defect as a blocker (duplicate workbook names).
+  - **One diff each:** Gemini 4 Carbon missed it at about 6 times Sol's credits; Claude Fable 5.2 missed it at about 7 times. Claude Fable 5.5 is not offered in Copilot.
+  - **Decision:** review stays on GPT-6.1 Sol. No model caught enough more to justify 3 to 7 times the credits. Review on those models would cost more per story than a whole controller run does today. Cost about 2,450 credits.
+  - **Finding for later:** in several misses (Neon, GPT-6.2 Sol, Fable), review named the real cause but filed it as should-fix rather than blocker, so the workflow would not have fixed it. A rule that treats a should-fix changing a result the ticket asks about as a blocker could be tested on these saved diffs.
+
 ## 2026-12-03
 
 - **Installers and tests:** `install.sh` and `install.ps1` no longer end with an error when Python is missing (they say to install it instead). `install.ps1` skips copying the agents when the agents folder is a link or junction to this repository, as `install.sh` already did (untested: no PowerShell on the test machine). The offline tests' process check uses the controller's own one, which works on Windows.
