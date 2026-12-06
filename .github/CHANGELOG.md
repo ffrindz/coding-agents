@@ -29,7 +29,7 @@ Every change was tested before and after with headless Copilot CLI runs on publi
     Astra was the only model to name the real cause of one defect as a blocker (duplicate workbook names).
   - **One diff each:** Gemini 4 Carbon missed it at about 6 times Sol's credits; Claude Fable 5.2 missed it at about 7 times. Claude Fable 5.5 is not offered in Copilot.
   - **Decision:** review stays on GPT-6.1 Sol. No model caught enough more to justify 3 to 7 times the credits. Review on those models would cost more per story than a whole controller run does today. Cost about 2,450 credits.
-  - **Finding for later:** in several misses (Neon, GPT-6.2 Sol, Fable), review named the real cause but filed it as should-fix rather than blocker, so the workflow would not have fixed it. A rule that treats a should-fix changing a result the ticket asks about as a blocker could be tested on these saved diffs.
+  - **Finding for later:** some models named the real cause but filed it as should-fix rather than blocker, so the workflow would not have fixed it. This happened on 2 distinct defects: business-date meetings hidden (GPT-6.2 Sol, Opus and Neon) and the re-aged period left out of EMI balancing (Neon). Fable also filed its doubt about another fix as should-fix. It never happened with GPT-6.1 Sol: in all 15 of its graded reviews of defective diffs, plus its v3.39 and v3.40 variants, a missed defect was not mentioned at all. So a severity rule would recover nothing on the current model. At best it would recover one defect with GPT-6.2 Sol. It is a candidate to test together with a future switch to GPT-6.2 Sol, not on its own.
 
 ## 2026-12-03
 
