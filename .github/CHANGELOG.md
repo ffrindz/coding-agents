@@ -66,6 +66,17 @@ Every change was tested before and after with headless Copilot CLI runs on publi
   - **Stale progressive interest when external events are off (2910):** both found the place; only Sol explained that event serialization refreshed the interest as a side effect, and proposed the call the merged fix adds. Luna 0.5 and 0.5.
   - **Vague issue, interest wrong after a reversal with no numbers (1850):** Luna reported the cause unconfirmed and pointed at the wrong code both times. Sol found in both runs that the interest posting job reads the reversal record as a live deposit (the merged fix's cause, with a different fix). GPT-6.1 Sol had not beaten Luna on vague issues.
   - **Cost:** about 31 credits per run against 2.7; 1 to 3 minutes for both. The gap shows only on hard bugs, which cannot always be told apart beforehand. Cost about 534 credits.
+- **explain v1.11 on GPT-6.2 Sol: tested, not adopted.** 8 questions a developer might ask at the handoff, about the Fineract bug and story snapshots above, with the investigate handoff as context, sent exactly as story-ctl sends them. 2 runs per model, scored 1, 0.5 or 0 against a key written before the runs.
+  - **Result:** GPT-6.2 Sol 13 of 16, Luna 11.5 of 16.
+  - **Six questions about what the code does:** Sol 12 of 12, Luna 11.5 (one answer left out half of the operations that reverse accruals).
+  - **Two questions about why a bug happens:** Sol 1 of 4, Luna 0 of 4. Both answered "can't confirm" on the reversal bug in every run; Sol explained the external-events bug once. Explain reads only the code it is pointed at, while investigate on GPT-6.2 Sol solved both bugs in every run.
+  - **Cost:** about 15 credits per answer against 0.9; 1.8 minutes against 1.2. Cost about 273 credits, including 18 runs repeated after Copilot API timeouts.
+  - **Decision:** explain stays on Luna. When it cannot confirm a cause, send the question to investigate rather than a stronger model for explain.
+- **implement v3.16 on GPT-6.2 Sol: tested, not adopted yet.** The same 8 bugs, 1 run per model, each starting from a GPT-6.2 Sol investigate handoff with story-ctl's round 1 prompt at high effort, on Java 25. The maintainers' unit tests mostly did not compile against the runs, because they call methods the merged fixes added, so each diff was reviewed against the merged fix, with the tests each run wrote and ran.
+  - **Seven bugs:** both models wrote nearly the same diff, as the handoff prescribes the fix. Both missed the same edge cases the merged fixes cover (transfers on the accruals undo, deeper cases on the recurring-fee reset).
+  - **Loan-maturity replay (3204), the hardest:** GPT-6.1 Sol hit the 250-credit cap after 64 minutes with one scenario still failing and no proper report; GPT-6.2 Sol finished in 31 minutes with its new scenarios and the unit suite passing.
+  - **Cost and time:** GPT-6.1 Sol about 68 credits per run, median 24 minutes; GPT-6.2 Sol about 93, median 18. On the accruals bug (2994) GPT-6.2 Sol ran the whole integration suite (3,589 tests) and took 176 minutes; implement's rule to run the full test suite needs tightening before a switch. Cost about 1,290 credits.
+  - **Decision:** implement stays on GPT-6.1 Sol, with GPT-6.2 Sol as its replacement when 6.1 is retired, after the full-suite rule is tightened. One run per model is thin evidence.
 
 ## 2026-12-06
 
