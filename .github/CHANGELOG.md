@@ -54,6 +54,12 @@ Every change was tested before and after with headless Copilot CLI runs on publi
   - **Why Sol and not Opus:** the same rules raised on average (9.75 each) and as many questions, at a third of the credits. A story costs about 27 credits more than on Luna (about 15% of a 150 to 210 credit story); Opus would add 50 to 60%. Sol also keeps investigate on the model family implement, review and the handoff rules were tuned on.
   - **Not measured:** root causes on bug fixes with GPT-6.2 Sol (Luna was 58 of 70 on the bug-fix set). The README's advice to re-run investigate on Sol when the cause is unconfirmed now says to check that the Luna fallback was not used. Cost about 725 credits.
 
+- **investigate v3.21 candidate, check each state the data can be in: tested, not adopted.** One added rule (58 words): for a story or enhancement, list the states the affected records can be in and the settings that change the behaviour, from the code's status values, guards and flags, and ask the analyst about each one the criteria do not cover. The examples in the rule are neutral (pending, closed, cancelled, locked, expired), so they name none of the key's answers. Same three stories, snapshots and key, GPT-6.2 Sol, 2 runs each.
+  - **Rules raised, out of 18:** 11.5 and 11 against 11 and 8.5 for v3.20 (average 11.25 against 9.75). Questions per run 2 to 6 against 1 to 4; about 32 credits per run against 30. Plans no worse.
+  - **Where it helped:** both scheduler runs raised that resume should skip jobs with nothing missed, which no earlier run of any model fully raised.
+  - **Where it did not:** on the chargeback story it listed the states (written-off, charged-off, overpaid, closed) but bundled them into one question that defaults to keeping the existing guards. It still did not ask about charged-off accounting or the fee and penalty portions, the misses it was aimed at. On the control story it added a low-value question about closed accounts and waived charges.
+  - **Decision:** not adopted. The gain is smaller than the spread between two runs of v3.20 (8.5 to 11), and it did not fix the misses it was aimed at. The examples agent remains the stronger tool for rules that depend on state (9 of 10 on the chargeback story against 7). Cost about 194 credits.
+
 ## 2026-12-06
 
 - **review on other models: tested, not adopted.** Same review v3.38 and saved diffs with a verified real defect from the Fineract and web-app test. Graded blind: Gemini 4 Neon for GPT and Claude reviews, Claude Opus 5.5 when a Gemini model was compared.
