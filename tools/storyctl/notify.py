@@ -16,7 +16,7 @@ WIN_TOAST = (r"$ErrorActionPreference='Stop';"
              r"[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\WindowsPowerShell\v1.0\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))")
 
 def story_title():
-    try: story = json.load(open(os.path.join(G.S, 'meta.json'))).get('story_text', '')
+    try: story = json.load(open(os.path.join(G.S, 'meta.json'), encoding='utf-8')).get('story_text', '')
     except (OSError, ValueError): story = ''
     return _short(next((l.strip('#* ').strip() for l in story.splitlines() if l.strip()), 'story'), 60)
 

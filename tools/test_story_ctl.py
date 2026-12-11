@@ -685,6 +685,51 @@ class Flow(unittest.TestCase):
         self.assertEqual(seq, ['investigate', 'implement', 'review'])
         self.assertIn('Approved', self.final)
 
+    def test_stop_at_interrupt_question_keeps_asking_on_later_resumes(self):
+        self.agents(investigate_1=HANDOFF, implement_1_sh='echo half >> Foo.java; kill -INT $PPID; sleep 2',
+                    implement_2=IMPL, review_1=APPROVE)
+        self.run_ctl(['go']); self.assertEqual(self.rc, 130, self.out)
+        self.resume(['stop'])
+        self.assertIn('Stopped at the resume of an interrupted step', self.final)
+        os.remove(os.path.join(self.state, 'stop-resume.md'))
+        seq = self.resume([])                        # no reply: implement must not run over the partial edits
+        self.assertEqual(seq, ['investigate'])
+        self.assertTrue(os.path.exists(os.path.join(self.state, 'stop-resume.md')))
+        self.assertIn('Stopped at the resume of an interrupted step', self.final)
+
+    def test_resume_keeps_the_files_of_failed_attempts(self):
+        self.agents(investigate_1=HANDOFF, review_1=APPROVE)       # implement-1 and implement-2 return nothing
+        self.run_ctl(['go'])
+        self.agents(implement_3=IMPL)
+        self.resume([])
+        self.assertIn('Approved', self.final)
+        self.assertEqual(sorted(f for f in os.listdir(self.state) if f.endswith('-implement-r1.prompt.md')),
+                         ['02-implement-r1.prompt.md', '03-implement-r1.prompt.md', '04-implement-r1.prompt.md'])
+        self.assertIn('05-review-r1.prompt.md', os.listdir(self.state))
+
+    def test_question_when_implement_could_not_finish_goes_to_explain(self):
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, implement_1_exit='1', review_1=APPROVE,
+                    explain_1='The build failed because the test port was taken.')
+        seq = self.run_ctl(['go', 'Why did the build fail?', 'review'])
+        self.assertEqual(seq, ['investigate', 'implement', 'explain', 'review'])
+        self.assertNotIn('Why did the build fail?', ''.join(self.prompts('implement') + self.prompts('review')))
+        self.assertIn('the test port was taken', open(os.path.join(self.state, 'stop-impl1-q1.md')).read())
+
+    def test_each_review_stop_keeps_its_own_files(self):
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=RC_Q, implement_2=IMPL, review_2=RC_Q,
+                    implement_3=IMPL, review_3=APPROVE)
+        self.run_ctl(['go', 'Q1: first', 'Q1: second'])
+        self.assertIn('Approved', self.final)
+        self.assertEqual(open(os.path.join(self.state, 'reply-rev1.md')).read(), 'Q1: first')
+        self.assertEqual(open(os.path.join(self.state, 'reply-rev2.md')).read(), 'Q1: second')
+
+    def test_run_folder_inside_the_working_tree(self):
+        self.state = os.path.join(self.repo, 'run')                # not ignored: git status lists its files
+        self.agents(investigate_1=HANDOFF, investigate_1_events=IMPL_EVENTS, implement_1=IMPL, review_1=APPROVE,
+                    review_1_events=IMPL_EVENTS)
+        self.run_ctl(['go'])
+        self.assertIn('Approved', self.final)
+
     def test_closed_terminal_is_resumable(self):
         self.agents(investigate_1=HANDOFF, implement_1_sh='echo half >> Foo.java; kill -HUP $PPID; sleep 2',
                     implement_2=IMPL, review_1=APPROVE)
@@ -929,6 +974,46 @@ class Chat(unittest.TestCase):
         self.assertIn('Resuming', self.chat('resume', sid='sid-3'))
         st = self.wait('sid-3'); self.assertEqual(st['where'], 'the handoff')
         self.chat('go', sid='sid-3'); self.assertEqual(self.wait('sid-3')['result'], 'Approved')
+
+    def test_resume_in_a_new_chat_shows_the_stop_instead_of_answering_it(self):
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=APPROVE)
+        self.chat(STORY); self.wait()
+        out = self.chat('resume', sid='sid-3')
+        self.assertIn('Waiting for your reply at the handoff', out)
+        self.assertFalse([f for f in os.listdir(self.run_dir('sid-3')) if f.startswith('chat-reply-')])
+        self.assertEqual(self.wait('sid-3')['state'], 'paused')
+        self.chat('Q1: by name', sid='sid-3'); self.assertEqual(self.wait('sid-3')['result'], 'Approved')
+        self.assertEqual([e['text'] for e in self.journal('sid-3') if e['type'] == 'reply'], ['Q1: by name'])
+
+    def test_go_confirms_a_story_pasted_after_the_run_ended(self):
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=APPROVE, investigate_2=HANDOFF)
+        self.chat(STORY); self.wait(); self.chat('go'); self.assertEqual(self.wait()['result'], 'Approved')
+        first = self.run_dir()
+        self.assertIn('Reply `go` to start', self.chat('The list shows 10 transfers\nAn unknown id returns 404'))
+        self.assertIn('Started', self.chat('go'))
+        self.assertNotEqual(self.run_dir(), first); self.assertEqual(self.wait()['state'], 'paused')
+        self.assertIn('AC1: The list shows 10 transfers', self.prompt('investigate'))
+
+    def test_set_aside_after_this_chats_run_ended(self):
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=APPROVE, investigate_2=HANDOFF, investigate_3=HANDOFF)
+        self.chat(STORY); self.wait(); self.chat('go'); self.assertEqual(self.wait()['result'], 'Approved')
+        first = self.run_dir()
+        self.chat(STORY, sid='sid-2'); self.assertEqual(self.wait('sid-2')['state'], 'paused')
+        self.assertIn('set aside', self.chat(STORY))
+        self.assertIn('Started', self.chat('set aside'))
+        self.assertNotEqual(self.run_dir(), first); self.assertEqual(self.wait()['state'], 'paused')
+        self.assertEqual(self.wait('sid-2')['result'], 'Set aside for a new story in the same repository')
+
+    def test_stop_request_file_stops_the_worker(self):
+        """What a chat `stop` does on Windows, where no signal reaches the worker."""
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, implement_1_sh='echo half >> Foo.java; sleep 20',
+                    implement_2=IMPL, review_1=APPROVE)
+        self.chat(STORY); self.wait(); self.chat('go'); time.sleep(1.5)
+        open(os.path.join(self.run_dir(), 'stop.request'), 'w').close()
+        st = self.wait(); self.assertEqual(st['state'], 'interrupted')
+        self.assertFalse(os.path.exists(os.path.join(self.run_dir(), 'stop.request')))
+        self.chat('resume'); self.assertEqual(self.wait()['where'], 'the resume of an interrupted step')
+        self.chat('retry'); self.assertEqual(self.wait()['result'], 'Approved')
 
     def test_bad_effort_value_is_the_chat_reply(self):
         self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=APPROVE)
@@ -1285,6 +1370,20 @@ class Helpers(unittest.TestCase):
             self.assertEqual(sc.passthrough(), ['--agents', 'inv2,imp2,rev2', '--explain-agent', 'exp2'])
         finally:
             sc.G.a = old
+
+    def test_every_text_file_is_opened_as_utf8(self):
+        """Windows opens text files in the ANSI code page unless told otherwise: a ✓ in an activity line crashed the run."""
+        import ast, glob
+        for f in glob.glob(os.path.join(HERE, 'storyctl', '*.py')):
+            for n in ast.walk(ast.parse(open(f, encoding='utf-8').read())):
+                if isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id == 'open':
+                    mode = n.args[1].value if len(n.args) > 1 and isinstance(n.args[1], ast.Constant) else 'r'
+                    if 'b' in mode: continue
+                    self.assertIn('encoding', [k.arg for k in n.keywords], f'{os.path.basename(f)}:{n.lineno}')
+
+    def test_command_line_length_is_checked(self):
+        self.assertGreater(sc.cmd_length(['copilot', '-p', 'x' * 200000]), sc.CMD_LIMIT)
+        self.assertLess(sc.cmd_length(['copilot', '-p', 'x' * 1000]), sc.CMD_LIMIT)
 
     def test_impl_incomplete(self):
         self.assertEqual(sc.impl_incomplete(IMPL), '')

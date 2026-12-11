@@ -35,6 +35,19 @@ def efforts(roles):
         if lvl: out[name] = lvl
     return out
 
+# the longest command line the system accepts: Windows 32,767 characters for the whole line (CreateProcess);
+# Linux 131,072 bytes for one argument (MAX_ARG_STRLEN). A little room is kept for the rest of the command.
+CMD_LIMIT = 32000 if os.name == 'nt' else 120000
+
+def stop_requested():
+    """True when the chat asked this run to stop (its `stop` writes stop.request into the run folder). On Windows a
+    signal cannot reach the worker, which runs without a console, so the worker checks for this file instead."""
+    return bool(G.S) and os.path.exists(os.path.join(G.S, 'stop.request'))
+
+def cmd_length(cmd):
+    if os.name == 'nt': return len(subprocess.list2cmdline(cmd))
+    return max(len(x.encode('utf-8')) for x in cmd)
+
 def copilot_cmd(agent, prompt, sid, deny):
     cmd = ['copilot', '--agent', agent, '-p', prompt, '--allow-all-tools', '--session-id', sid]
     if G.effort.get(agent): cmd += ['--reasoning-effort', G.effort[agent]]
@@ -48,7 +61,7 @@ def run_agent(agent, prompt, label, read_only):
     if saved is not None:
         if saved['agent'] != agent or saved['label'] != label or saved['phash'] != phash(prompt):
             sys.exit(f'Cannot resume: the saved {saved["label"]} step does not match this run ({label}). Start a new run.')
-        G.step += saved['attempts']; G.usage[agent] = G.usage.get(agent, 0) + saved['credits']
+        G.usage[agent] = G.usage.get(agent, 0) + saved['credits']
         G.trace.append(['task', agent, prompt, saved['result'], [], saved['code']])
         print(f'[story-ctl] resumed: {label} (saved result)')
         return saved['result'], saved['code']
@@ -60,8 +73,16 @@ def run_agent(agent, prompt, label, read_only):
             stop_with(f'Stopped at the resume of an interrupted step (reply was not "retry")', resumable=True)
     G.pending = None
     deny = READ_ONLY_DENY if read_only else WRITE_DENY
+    if not G.a.fake:
+        n = cmd_length(copilot_cmd(agent, prompt, 'x' * 36, deny))
+        if n > CMD_LIMIT:
+            save(f'{G.step + 1:02d}-{label}.prompt.md', prompt)
+            stop_with(f'Stopped — the {label} prompt is too long to pass to the Copilot CLI ({n} characters on the command '
+                      f'line; this system allows about {CMD_LIMIT}). Long answers and reports are carried into every later '
+                      f'prompt: start a new run with shorter answers. The prompt is saved in {G.S}.')
     spent, t_start = 0.0, time.monotonic()
     for attempt in (1, 2):
+        if stop_requested(): raise KeyboardInterrupt     # the chat's stop came between two steps
         a_start = time.monotonic()
         G.LIVE = {'label': label, 'agent': agent, 'since': time.time(), 'acts': []}
         set_status('running', step=label, agent=agent)
@@ -76,12 +97,19 @@ def run_agent(agent, prompt, label, read_only):
             if os.path.exists(base + '.events'):
                 G.LIVE['act'] = Activity(base + '.events'); G.LIVE['acts'] = G.LIVE['act'].read(); set_status('running', step=label, agent=agent)
             if os.path.exists(base + '.sh'):
-                subprocess.run(['sh', base + '.sh'], cwd=G.ROOT)
+                p = subprocess.Popen(['sh', base + '.sh'], cwd=G.ROOT)
+                try:
+                    while True:
+                        try: p.wait(timeout=0.2); break
+                        except subprocess.TimeoutExpired: pass
+                        if stop_requested(): raise KeyboardInterrupt
+                except BaseException:
+                    p.kill(); p.wait(); raise
             if os.path.exists(base + '.exit'):
-                code = int(open(base + '.exit').read().strip() or 0)
+                code = int(open(base + '.exit', encoding='utf-8').read().strip() or 0)
             if os.path.exists(base + '.credits'):
-                cr = float(open(base + '.credits').read().strip() or 0)
-            final = open(base + '.md').read().strip() if os.path.exists(base + '.md') else ''
+                cr = float(open(base + '.credits', encoding='utf-8').read().strip() or 0)
+            final = open(base + '.md', encoding='utf-8').read().strip() if os.path.exists(base + '.md') else ''
             if not final: print(f'[story-ctl] fake: no {base}.md', file=sys.stderr)
         else:
             sid = str(uuid.uuid4())
@@ -89,13 +117,18 @@ def run_agent(agent, prompt, label, read_only):
             ev = os.path.expanduser(f'~/.copilot/session-state/{sid}/events.jsonl')
             act = Activity(ev); G.LIVE['acts'] = act.acts; G.LIVE['act'] = act
             lf = os.path.join(G.S, f'{G.step:02d}-{label}.stdout.txt')
-            with open(lf, 'w') as out_f:
-                p = subprocess.Popen(cmd, stdout=out_f, stderr=subprocess.STDOUT, cwd=G.ROOT)
+            with open(lf, 'w', encoding='utf-8') as out_f:
+                try: p = subprocess.Popen(cmd, stdout=out_f, stderr=subprocess.STDOUT, cwd=G.ROOT)
+                except OSError as e:            # copilot missing, or the system refused the command line
+                    jwrite({'type': 'fail', 'agent': agent, 'label': label, 'code': -1, 'credits': 0, 'seconds': 0, 'model': ''})
+                    stop_with(f'Stopped — the Copilot CLI could not be started for {label}: {e}. Check that `copilot` runs '
+                              f'in this terminal, then resume with --resume {G.S}', resumable=True)
                 try:
                     seen, tick, warned = -1, 0, False
                     while True:
                         try: p.wait(timeout=2); break
                         except subprocess.TimeoutExpired: pass
+                        if stop_requested(): raise KeyboardInterrupt
                         tick += 1
                         try:                            # the live view is best effort: it never stops the agent
                             act.read()
@@ -255,7 +288,7 @@ def stop_with(result, resumable=False, by_reply=False):
     if rev: rep += ['\n## Last review\n', rev]
     final = '\n'.join(rep)
     save('final.md', final); G.trace.append(['reply', final])
-    json.dump(G.trace, open(os.path.join(G.S, 'trace.json'), 'w'))
+    with open(os.path.join(G.S, 'trace.json'), 'w', encoding='utf-8') as f: json.dump(G.trace, f)
     jwrite({'type': 'end', 'result': result, 'resumable': resumable, 'by_reply': by_reply})
     jwrite({'type': 'session', 'seconds': round(time.monotonic() - G.t0)})
     write_log(result)

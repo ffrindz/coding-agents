@@ -6,12 +6,12 @@ from .reports import *
 from .repo import *
 
 def save(name, text):
-    open(os.path.join(G.S, name), 'w').write(text)
+    with open(os.path.join(G.S, name), 'w', encoding='utf-8') as f: f.write(text)
     return os.path.join(G.S, name)
 
 def jwrite(entry):
     """The journal is written as the run goes, so an interrupted or stopped run can be resumed and reported."""
-    with open(os.path.join(G.S, 'journal.jsonl'), 'a') as f:
+    with open(os.path.join(G.S, 'journal.jsonl'), 'a', encoding='utf-8') as f:
         f.write(json.dumps(entry) + '\n')
 
 def phash(p):
@@ -80,7 +80,7 @@ def run_summary():
             if is_question(t): return 'question to explain'
             return 'handoff go' if is_go(t) else 'handoff answers'
         if 'review questions' in w: return 'question to explain' if is_question(t) else 'review answers'
-        if 'implement could not finish' in w: return 'implement could not finish'
+        if 'implement could not finish' in w: return 'question to explain' if is_question(t) else 'implement could not finish'
         return 'other'
     stops = {}
     for e in replies: stops[kind(e)] = stops.get(kind(e), 0) + 1
@@ -109,12 +109,14 @@ def write_log(result):
          'resumed': G.meta.get('resumed', 0), 'dev': dev_id(), 'uid': G.meta.get('uid')}
     try: e.update(run_summary())
     except Exception as x: e['summary_error'] = repr(x)[:200]      # the log line is still written
-    with open(p, 'a') as f:
+    with open(p, 'a', encoding='utf-8') as f:
         f.write(json.dumps(e) + '\n')
 
 def replay_next(kind):
     """During --resume: the next saved entry of this kind, or None once the saved run is used up."""
     while G.replay_i < len(G.replay) and G.replay[G.replay_i]['type'] in ('start', 'session', 'pause', 'fail'):
+        if G.replay[G.replay_i]['type'] == 'start':
+            G.step += 1                         # every attempt, finished or not, used one step number (its saved files)
         G.replay_i += 1
     if G.replay_i >= len(G.replay): return None
     e = G.replay[G.replay_i]
@@ -159,10 +161,13 @@ def prepare_resume(d):
             cut = max(i for i in range(cut) if j[i]['type'] == 'reply')
         j = j[:cut] + [x for x in j[cut:] if x['type'] == 'session']
     last_done = max([i for i, e in enumerate(j) if e['type'] in ('task', 'reply')] or [-1])
-    starts = [e for e in j[last_done + 1:] if e['type'] == 'start']
-    interrupted = starts[-1] if starts and not ends else None     # killed mid-step (no end written)
+    # killed mid-step: a step started after the last finished one and never failed or finished. An end written later
+    # (a stop at the "retry or stop" question, or set aside) does not make its partial edits safe to run over.
+    tail = j[last_done + 1:]
+    si = [i for i, e in enumerate(tail) if e['type'] == 'start']
+    interrupted = tail[si[-1]] if si and not any(e['type'] == 'fail' for e in tail[si[-1] + 1:]) else None
     tmp = os.path.join(d, 'journal.jsonl.tmp')
-    with open(tmp, 'w') as f:
+    with open(tmp, 'w', encoding='utf-8') as f:
         for e in j: f.write(json.dumps(e) + '\n')
         f.flush(); os.fsync(f.fileno())
     shutil.copyfile(os.path.join(d, 'journal.jsonl'), os.path.join(d, 'journal.prev.jsonl'))
@@ -170,7 +175,7 @@ def prepare_resume(d):
     return j, interrupted
 
 def report(d):
-    m = json.load(open(os.path.join(d, 'meta.json'))); j = load_journal(d)
+    m = json.load(open(os.path.join(d, 'meta.json'), encoding='utf-8')); j = load_journal(d)
     tasks = [e for e in j if e['type'] == 'task']
     vers = {}
     for t in tasks:
@@ -209,17 +214,17 @@ def report(d):
             L.append(f'  Round {rn}: {verdict_line(t["result"])}   Edit items: {items}')
     L += ['', 'What went wrong:', 'What you expected:', 'Did the code end up correct?   yes | no | not checked', '```']
     out = os.path.join(d, 'problem-report.md')
-    open(out, 'w').write('\n'.join(L) + '\n')
+    with open(out, 'w', encoding='utf-8') as f: f.write('\n'.join(L) + '\n')
     print(f'Problem report: {out}\nIt contains your story text and replies: replace names before sharing it.')
 
 def _home_file(name, make):
     d = os.environ.get('STORY_CTL_HOME') or os.path.expanduser('~/.story-ctl')
     p = os.path.join(d, name)
-    try: return open(p).read().strip()
+    try: return open(p, encoding='utf-8').read().strip()
     except OSError: pass
     v = make()
     try:
-        os.makedirs(d, exist_ok=True); open(p, 'w').write(v + '\n')
+        os.makedirs(d, exist_ok=True); open(p, 'w', encoding='utf-8').write(v + '\n')
     except OSError: pass
     return v
 
@@ -277,7 +282,7 @@ def export(path, names=False):
             x['steps'] = [{k: (ag(st[k]) if k == 'agent' else st[k]) for k in STEP_FIELDS if k in st}
                           | {'step': ag(re.sub(r'-r\d.*$', '', st.get('label', '')))} for st in e['steps']]
         out.append(x)
-    try: f = open(path, 'x')                    # created only if it does not exist yet, in one step
+    try: f = open(path, 'x', encoding='utf-8')  # created only if it does not exist yet, in one step
     except FileExistsError: sys.exit(f'{path} already exists; delete it or choose another name (an export never overwrites a file).')
     with f:
         for x in out: f.write(json.dumps(x) + '\n')

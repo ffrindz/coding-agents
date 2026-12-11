@@ -50,7 +50,9 @@ def main(argv=None):
         if not G.a.step:                          # the chat checks this itself before it resumes a run
             other, ost = active_run(exclude=G.S)
             if other: sys.exit(f'Another story in this repository is {ost["state"]} ({other}); finish or stop it first.')
-        G.meta = json.load(open(os.path.join(G.S, 'meta.json')))
+            try: os.remove(os.path.join(G.S, 'stop.request'))     # left by a chat `stop` the worker never saw
+            except OSError: pass
+        G.meta = json.load(open(os.path.join(G.S, 'meta.json'), encoding='utf-8'))
         G.replay, interrupted = prepare_resume(G.S)
         G.prev_seconds = sum(e['seconds'] for e in G.replay if e['type'] == 'session')
         for e in G.replay:
@@ -69,7 +71,9 @@ def main(argv=None):
         if not G.a.story: ap.error('a story file is needed (or --resume, --report, --stats)')
         INV, IMP, REV = G.a.agents.split(',')
         eff = efforts({'investigate': INV, 'implement': IMP, 'review': REV, 'explain': G.a.explain_agent})
-        story = open(G.a.story).read().strip()
+        try: story = open(G.a.story, encoding='utf-8-sig').read().strip()
+        except UnicodeDecodeError:
+            sys.exit(f'{G.a.story} is not UTF-8 text: save it as UTF-8 (in VS Code: the encoding in the status bar, then "Save with Encoding").')
         if not parse_criteria(story) or criteria_problem(story):
             why = criteria_problem(story)
             story, crit, _ = number_criteria(story)
@@ -115,7 +119,9 @@ def main(argv=None):
     except KeyboardInterrupt:
         jwrite({'type': 'session', 'seconds': round(time.monotonic() - G.t0)})
         write_log('Interrupted')
-        try: last = json.load(open(os.path.join(G.S, 'status.json'))).get('step')
+        try: os.remove(os.path.join(G.S, 'stop.request'))         # handled: it must not stop the resumed run
+        except OSError: pass
+        try: last = json.load(open(os.path.join(G.S, 'status.json'), encoding='utf-8')).get('step')
         except (OSError, ValueError): last = None
         set_status('interrupted', step=last or 'a step')
         print(f'\n[story-ctl] interrupted; everything so far is saved. To continue: --resume {G.S}', file=sys.stderr)

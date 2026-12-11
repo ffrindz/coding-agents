@@ -43,7 +43,14 @@ def workflow(story, criteria, base_desc, INV, IMP, REV):
         G.cur['impl'] = impl
         why = impl_incomplete(impl, code)
         if why:
-            r = ask(f'Implement could not finish round {n} ({why}). Its report:\n\n{impl}\n\nReply "review" to send the work to review anyway, "stop" to stop here, or tell implement what to do next.', f'impl{n}', f'round {n} after implement could not finish ({why})')
+            shown = f'Implement could not finish round {n} ({why}). Its report:\n\n{impl}\n\nReply "review" to send the work to review anyway, "stop" to stop here, or tell implement what to do next.'
+            where = f'round {n} after implement could not finish ({why})'
+            r = ask(shown, f'impl{n}', where)
+            k = 0
+            while is_question(r):               # a question is answered by explain, never sent to implement
+                note = answer_question(r, impl, 'implement report')
+                answers_q.append((r, note)); k += 1
+                r = ask('Answer to your question:\n\n' + note + '\n\n---\n\n' + shown, f'impl{n}-q{k}', where)
             if not re.fullmatch(r'\s*review\.?\s*', r, re.I):
                 G.answers.append((f'During round {n} (to implement)', r))
                 impl, code = run_agent(IMP, f'Round {n} of 3\nContinue this round. Your previous report is below; the developer\'s instruction is the last answer.\n\n{impl}{answers_block()}', f'implement-r{n}b', False)
@@ -81,11 +88,11 @@ def workflow(story, criteria, base_desc, INV, IMP, REV):
             if v == 'Request changes':
                 shown += '\n- **Edit:** ' + field(rev, 'Edit')
             tail = f'\n\nRound {n} of 3. Reply with your answers and I will continue, or reply stop.'
-            r = ask(shown + tail, len(G.answers) + 2, f'the round {n} review questions', rq)
+            r = ask(shown + tail, f'rev{n}', f'the round {n} review questions', rq)
             while is_question(r):
                 note = answer_question(r, rev, 'review')
-                r = ask('Answer to your question:\n\n' + note + '\n\n---\n\n' + shown + tail, f'q{n}-{len(answers_q)}', f'the round {n} review questions', rq)
                 answers_q.append((r, note))
+                r = ask('Answer to your question:\n\n' + note + '\n\n---\n\n' + shown + tail, f'rev{n}-q{len(answers_q)}', f'the round {n} review questions', rq)
             if not is_go(r):
                 G.answers.append((f'After round {n} review', r))
             imp_prompt = f'Round {n+1} of 3\nFix the items under Edit in this review, if any, and apply the user\'s answers to its questions.\n\n{rev}{answers_block()}'

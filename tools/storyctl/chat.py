@@ -53,7 +53,7 @@ def hook_prompt():
     if prompt is None: return
     os.makedirs(os.path.join(home(), 'inbox'), exist_ok=True)
     tmp = os.path.join(home(), 'inbox', sid + '.tmp')
-    json.dump({'sessionId': sid, 'prompt': prompt, 'cwd': d.get('cwd') or os.getcwd(), 'ts': time.time()}, open(tmp, 'w'))
+    json.dump({'sessionId': sid, 'prompt': prompt, 'cwd': d.get('cwd') or os.getcwd(), 'ts': time.time()}, open(tmp, 'w', encoding='utf-8'))
     os.replace(tmp, os.path.join(home(), 'inbox', sid + '.json'))
 
 def trusted_script(tok):
@@ -107,19 +107,19 @@ def read_message():
         for f in os.listdir(inbox):
             if not f.endswith('.json'): continue
             p = os.path.join(inbox, f)
-            try: e = json.load(open(p))
+            try: e = json.load(open(p, encoding='utf-8'))
             except ValueError: continue
             c = os.path.realpath(e.get('cwd') or '')
             if (here == c or here.startswith(c + os.sep) or c.startswith(here + os.sep)) and time.time() - e['ts'] < 600:
                 cand.append(p)
     if cand:
-        e = json.load(open(max(cand, key=os.path.getmtime)))
+        e = json.load(open(max(cand, key=os.path.getmtime), encoding='utf-8'))
         return e['sessionId'], e['prompt'], e['ts']
     if sid:
         ev = os.path.expanduser(f'~/.copilot/session-state/{sid}/events.jsonl')
         if os.path.exists(ev):
             last = None
-            for l in open(ev):
+            for l in open(ev, encoding='utf-8', errors='replace'):
                 try: e = json.loads(l)
                 except ValueError: continue
                 if e.get('type') == 'user.message': last = e
@@ -139,11 +139,11 @@ def pid_alive(pid):
     except OSError: return False
 
 def run_status(run):
-    try: st = json.load(open(os.path.join(run, 'status.json')))
+    try: st = json.load(open(os.path.join(run, 'status.json'), encoding='utf-8'))
     except (OSError, ValueError): st = {'state': 'starting'}
     pid = st.get('pid')
     if not pid:
-        try: pid = int(open(os.path.join(run, 'worker.pid')).read().strip())
+        try: pid = int(open(os.path.join(run, 'worker.pid'), encoding='utf-8').read().strip())
         except (OSError, ValueError): pid = None
     st['pid'] = pid
     if st['state'] in ('running', 'starting') and not pid_alive(pid) and time.time() - st.get('updated', 0) > (5 if pid else 30):
@@ -172,16 +172,19 @@ def describe(run, st):
     return f"Finished: {res}. Final report: {link(st.get('final') or os.path.join(run, 'final.md'))}.{tail}"
 
 def launch(args, run):
-    log = open(os.path.join(run, 'ctl.log'), 'a')
+    log = open(os.path.join(run, 'ctl.log'), 'a', encoding='utf-8')
     kw = dict(cwd=G.ROOT, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT)
     if os.name == 'nt':
         kw['creationflags'] = 0x00000008 | 0x00000200      # DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP
     else:
         kw['start_new_session'] = True
+    try: os.remove(os.path.join(run, 'stop.request'))     # a stop asked of an earlier worker does not stop this one
+    except OSError: pass
     # written before the worker starts, so it never overwrites the worker's
     write_json_atomic(os.path.join(run, 'status.json'), {'state': 'starting', 'pid': None, 'updated': time.time(), 'step': 'starting'})
-    p = subprocess.Popen([sys.executable, ENTRY, *args], **kw)
-    open(os.path.join(run, 'worker.pid'), 'w').write(str(p.pid))
+    # -X utf8: the worker's output goes to ctl.log, which on Windows would otherwise be written in the ANSI code page
+    p = subprocess.Popen([sys.executable, '-X', 'utf8', ENTRY, *args], **kw)
+    with open(os.path.join(run, 'worker.pid'), 'w', encoding='utf-8') as f: f.write(str(p.pid))
     return p
 
 def passthrough():
@@ -204,7 +207,7 @@ def chat():
         print('Open the repository you want to change as the workspace folder, then paste the story again.'); return
     cd = os.path.join(home(), 'chats'); os.makedirs(cd, exist_ok=True)
     cf = os.path.join(cd, re.sub(r'[^\w.-]', '_', sid or 'unknown') + '.json')
-    ch = json.load(open(cf)) if os.path.exists(cf) else {}
+    ch = json.load(open(cf, encoding='utf-8')) if os.path.exists(cf) else {}
     if ch.get('last_ts') == ts and ch.get('last_out'):
         print(ch['last_out']); return                       # the same message again: same answer, nothing re-run
     out = chat_reply(ch, msg)                   # exactly as typed; only command words are compared stripped
@@ -242,10 +245,13 @@ class start_lock:
 
 def abandon(run, st):
     """End a run that is waiting for a reply so a new story can start; it stays resumable, nothing is reverted."""
-    with open(os.path.join(run, 'journal.jsonl'), 'a') as f:
+    with open(os.path.join(run, 'journal.jsonl'), 'a', encoding='utf-8') as f:
         f.write(json.dumps({'type': 'end', 'result': 'Set aside for a new story in the same repository', 'resumable': True, 'by_reply': False}) + '\n')
     st.update(state='ended', result='Set aside for a new story in the same repository', resumable=True, updated=time.time())
     write_json_atomic(os.path.join(run, 'status.json'), st)
+
+CONFIRM_WORDS = ('go', 'yes', 'y', 'ok', 'start')            # start the story whose criteria were shown (ch['pending'])
+SET_ASIDE_WORDS = ('set aside', 'set it aside', 'abandon')  # end the waiting run and start the held story (ch['held'])
 
 def chat_start(ch, msg, word):
     """Start a story from a pasted message: criteria numbered as AC1:, AC2:, ... first if they are not."""
@@ -256,7 +262,7 @@ def chat_start(ch, msg, word):
 def _chat_start(ch, msg, word):
     if effort_problem(): return effort_problem() + ' Fix it in your environment, restart VS Code, and paste the story again.'
     held = ch.pop('held', None)
-    if held and word in ('set aside', 'set it aside', 'abandon'):
+    if held and word in SET_ASIDE_WORDS:
         other, st = active_run()
         if other and st['state'] != 'paused':
             ch['held'] = held
@@ -264,7 +270,7 @@ def _chat_start(ch, msg, word):
         if other: abandon(other, st)
         msg, word = held, ''
     pending = ch.pop('pending', None)
-    if pending and word in ('go', 'yes', 'y', 'ok', 'start'):
+    if pending and word in CONFIRM_WORDS:
         story, crit, sure = pending, parse_criteria(pending), True
     else:
         story, crit, sure = number_criteria(msg)
@@ -287,9 +293,10 @@ def _chat_start(ch, msg, word):
                 'the story again with an "Acceptance criteria" line above the criteria.')
     G.S = run = os.path.join(runs_dir(), new_run_id())
     os.makedirs(run, exist_ok=True)
-    sf = os.path.join(run, 'story.txt'); open(sf, 'w').write(story.rstrip('\n') + '\n')
+    sf = os.path.join(run, 'story.txt')
+    with open(sf, 'w', encoding='utf-8') as f: f.write(story.rstrip('\n') + '\n')
     if story.strip() != msg.strip() and not pending:
-        open(os.path.join(run, 'story-pasted.txt'), 'w').write(msg + '\n')
+        with open(os.path.join(run, 'story-pasted.txt'), 'w', encoding='utf-8') as f: f.write(msg + '\n')
     launch([sf, '--state', run, '--step', '--base', G.a.base, *passthrough()], run)
     ch['run'] = run
     head = 'Started.' if story.strip() == msg.strip() else f'Started with these acceptance criteria, numbered from your paste:\n\n{shown}\n\nIf they are wrong, reply `stop` and paste the story again.'
@@ -319,7 +326,11 @@ def chat_reply(ch, msg):
             except SystemExit as e: return str(e)
             other, ost = active_run(exclude=run)
             if other: return f'Another story in this repository is {ost["state"]} (run {os.path.basename(other)}); finish or stop it first.'
-            ch['run'] = run; msg = word = 'resume'
+            ch['run'] = run
+            st = run_status(run)
+            if st['state'] == 'paused':             # "resume" is not the reply to that stop: show it, the next message is
+                return describe(run, st)
+            msg = word = 'resume'
         else:
             return chat_start(ch, msg, word)
     st = run_status(run)
@@ -327,17 +338,24 @@ def chat_reply(ch, msg):
     if st['state'] in ('running', 'starting'):
         if word == 'stop':
             if not st.get('pid'): return 'It is just starting; send `stop` again in a few seconds.'
-            try:
-                if os.name == 'nt': os.kill(int(st['pid']), signal.CTRL_BREAK_EVENT)
-                else: os.kill(int(st['pid']), signal.SIGINT)
-            except (OSError, ValueError, TypeError): pass
-            return 'Stopping. Everything so far is saved; reply `resume` later to continue.'
+            # the worker checks for this file every few seconds; on Windows it is the only way to reach it (it runs
+            # without a console, so a console control event cannot)
+            try: open(os.path.join(run, 'stop.request'), 'w', encoding='utf-8').close()
+            except OSError as e:
+                return f'I could not ask the run to stop ({e}). It is still working; send `stop` again, or end the process {st["pid"]}.'
+            if os.name != 'nt':
+                try: os.kill(int(st['pid']), signal.SIGINT)
+                except (OSError, ValueError, TypeError): pass
+            return 'Stopping (within a few seconds). Everything so far is saved; reply `resume` later to continue.'
         return describe(run, st) + ' Your message was not used: send it again when the stop opens.'
     if st['state'] == 'paused':
         if effort_problem(): return effort_problem() + ' Fix it in your environment, restart VS Code, and send your reply again.'
         rf = os.path.join(run, f'chat-reply-{int(time.time() * 1000)}.txt'); open(rf, 'w', encoding='utf-8', newline='').write(msg)
         launch(['--resume', run, '--step', '--reply-file', rf, *passthrough()], run)
         return 'Got it. Continuing; the next stop opens in an editor tab. Send `status` any time.'
+    if st['state'] in ('interrupted', 'ended') and ((ch.get('pending') and word in CONFIRM_WORDS) or
+                                                    (ch.get('held') and word in SET_ASIDE_WORDS)):
+        return chat_start(ch, msg, word)                    # confirms a story pasted after this run stopped
     if st['state'] in ('interrupted', 'ended') and word not in ('resume', 'continue', 'go', 'retry') and number_criteria(msg)[1]:
         return chat_start(ch, msg, word)                    # a new story (or the same one pasted again) in this chat
     if st['state'] == 'interrupted' or (st['state'] == 'ended' and st.get('resumable')):
@@ -346,6 +364,7 @@ def chat_reply(ch, msg):
         other, ost = active_run(exclude=run)
         if other: return f'Another story in this repository is {ost["state"]} (run {os.path.basename(other)}); finish or stop it first.'
         if effort_problem(): return effort_problem() + ' Fix it in your environment, restart VS Code, and send `resume` again.'
+        ch.pop('pending', None); ch.pop('held', None)      # a story pasted earlier is not started by a later `go`
         launch(['--resume', run, '--step', *passthrough()], run)
         return 'Resuming from the last finished step; the next stop opens in an editor tab. Send `status` any time.'
     return describe(run, st)

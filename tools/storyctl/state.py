@@ -13,7 +13,7 @@ class State:
 
 G = State()
 
-VERSION = '1.15'
+VERSION = '1.16'
 ENTRY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'story-ctl.py')   # the script the chat starts runs with
 
 READ_ONLY_DENY = ['write', 'shell(git push)', 'shell(git commit)', 'shell(git reset)', 'shell(git checkout)',
@@ -28,7 +28,7 @@ def write_json_atomic(path, data):
     """Write JSON so a reader sees the old file or the new one, never a cut-off one (a write killed half way)."""
     tmp = f'{path}.{os.getpid()}.tmp'                 # one per process: two writers never share a temporary file
     try:
-        with open(tmp, 'w') as f: json.dump(data, f)
+        with open(tmp, 'w', encoding='utf-8') as f: json.dump(data, f)
         for i in range(20):
             try: os.replace(tmp, path); break
             except PermissionError:               # Windows: another process (a chat reading status, antivirus) has it open

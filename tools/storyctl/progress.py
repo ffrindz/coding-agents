@@ -22,7 +22,7 @@ def set_status(state, **kw):
 
 def write_progress(st):
     try:
-        meta_ = json.load(open(os.path.join(G.S, 'meta.json')))
+        meta_ = json.load(open(os.path.join(G.S, 'meta.json'), encoding='utf-8'))
     except (OSError, ValueError):
         return
     story = meta_.get('story_text', '')
@@ -65,12 +65,13 @@ def write_progress(st):
               f'{len(G.LIVE["acts"])} actions so far' + (f'; the last 25 below' if len(lines) > 25 else '') + '.', '', '```text']
         L += lines[-25:] or ['(starting)']
         L += ['```']
-    _, out = git('status', '--porcelain=v1', '-uall')
+    _, out = git('status', '--porcelain=v1', '-uall', *not_run_folder())
     files = [l[3:] for l in out.decode(errors='replace').splitlines()]
     L += ['', '## Files changed in the working tree', ''] + ([f'- {x}' for x in files[:40]] or ['none'])
     if len(files) > 40: L.append(f'- … {len(files) - 40} more')
     L += ['', f'Run folder: {G.S}', '']
     tmp = os.path.join(G.S, 'progress.md.tmp')
-    open(tmp, 'w').write('\n'.join(L)); os.replace(tmp, os.path.join(G.S, 'progress.md'))
+    with open(tmp, 'w', encoding='utf-8') as f: f.write('\n'.join(L))
+    os.replace(tmp, os.path.join(G.S, 'progress.md'))
 
 __all__ = [n for n in dir() if not n.startswith('__')]

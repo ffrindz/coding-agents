@@ -13,6 +13,20 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
+## 2026-12-10
+
+- **story-ctl v1.16: ten fixes from a code review.** Re-run `tools/install.sh` (or `install.ps1`) to update installed copies. Each fix has an offline test that fails on v1.15 and passes now (109 tests). The Windows-only fixes were checked on macOS only: no Windows machine to test on.
+  - **Resume no longer reruns half-finished work without asking.** After an interrupted implement step, replying `stop` to "retry or stop" made the next `--resume` run implement again over the partial edits with no question. Now every resume asks until you reply `retry`.
+  - **Chat:**
+    - `resume` typed in a new chat while the run waits at a stop now shows that stop again; it was sent to the stop as your reply.
+    - After a run ends, `go` (to start a story whose criteria were shown) and `set aside` now start the new story; they resumed the old run or only showed its status.
+    - `stop` now writes a stop request that the worker checks every few seconds. On Windows, where no signal reaches the worker, `stop` did nothing while the chat said "Stopping".
+  - **A question at the "implement could not finish" stop** now goes to explain, as at the other stops; it was sent to implement as an instruction.
+  - **Windows:** every text file is read and written as UTF-8, and the chat's worker runs with `-X utf8`. A ✓ in an activity line, or a ✅ in a pasted Jira story, crashed the run.
+  - **A prompt too long for the command line** (about 32,000 characters on Windows) stops the run with a message instead of a traceback. A Copilot CLI that cannot be started stops the run as resumable.
+  - **Saved files:** later review stops no longer overwrite an earlier stop's `stop-N.md` and `reply-N.md` (stops are now `stop-rev1.md`, `stop-rev2.md`, ...). On resume, step numbers count failed and interrupted attempts, so their logs are kept.
+  - **`--state` inside the working tree:** a read-only agent is no longer stopped for "changing files" because of the run folder's own files.
+
 ## 2026-12-06
 
 - **review on other models: tested, not adopted.** Same review v3.38 and saved diffs with a verified real defect from the Fineract and web-app test. Graded blind: Gemini 4 Neon for GPT and Claude reviews, Claude Opus 5.5 when a Gemini model was compared.
