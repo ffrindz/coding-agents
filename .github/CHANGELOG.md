@@ -6,7 +6,7 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 
 | Agent | Version | Model |
 |---|---|---|
-| investigate | v3.20 | GPT-6 Luna |
+| investigate | v3.20 | GPT-6.2 Sol, fallback GPT-6 Luna |
 | implement | v3.16 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | review | v3.38 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | explain | v1.11 | GPT-6 Luna |
@@ -40,6 +40,19 @@ Every change was tested before and after with headless Copilot CLI runs on publi
   - **investigate asked no questions in 6 of 6 runs**, even on the chargeback story, where 10 rules were open (progressive loans only, written-off and charged-off loans, the extra installment after maturity, overpaid loans, interest recalculation, whether the repayment stays locked). It settled the rules it noticed itself, in its plan. So the gap is not only that the questions come too late: investigate does not ask them.
   - **examples** found 9 of 10 chargeback rules on Opus (7.5 and 8 on GPT-6.2 Sol), and the scheduler race a review blocker had to catch in the story test: re-registering a job on resume clears the running flag of a job that is still running. No rule was stated as fact without a source in the runs read in full. About 2 to 3 of its 7 to 12 questions per run were low value (reversal external IDs, holiday checks, event names). Missed in every run of every arm: resume skipping jobs with nothing missed, and the daylight-saving end hour.
   - **Decision:** not added yet. Three stories, 2 runs each, scored by the same model family as one arm, and raising a rule is not the same as getting the analyst's answer right. Next: a trial with an analyst on 2 or 3 real stories, on GPT-6.2 Sol (about 85% of Opus's hits at under a third of the credits). Separately, why investigate's question rule never fired here is worth a look. Cost about 500 credits.
+
+- **investigate v3.20 now runs on GPT-6.2 Sol, fallback GPT-6 Luna.** No prompt change. Question: investigate asked no questions in the test above; is that the prompt or the model? Same three stories, snapshots and key, investigate unchanged except its model, 2 runs each, scored by Claude Opus 5.5 (not blind).
+
+  | investigate on | Rules raised (of 18) | Questions to the analyst | Credits per run | Minutes per run |
+  |---|---|---|---|---|
+  | GPT-6 Luna (before) | 4, 4 | 0 in 6 runs | about 2.5 | 1 to 2 |
+  | GPT-6.2 Sol | 11, 8.5 | 17 in 6 runs | about 30 | 1.6 to 7.6 |
+  | Claude Opus 5.5 | 9.5, 10 | 16 in 6 runs | about 91 | 2.2 to 3.9 |
+
+  - **The gap was mostly Luna.** On Sol and Opus the question rule works: each question has options and an "If unanswered" assumption that keeps today's behaviour (whether the repayment stays locked after its chargeback is undone; whether undo may bypass the cumulative-loan guard; that re-registering a job on resume resets its running flag). Both found the trap that `isChargeback()` is false after `reverse()`.
+  - **Plans:** the merged fix's core change was in every plan, Luna's included. Opus was more concrete (one run named the merged fix's exact calls, another a test helper the fix edits); Sol was more cautious with more test detail. Neither removed the repayment's link to the undone chargeback, as the merged fix does.
+  - **Why Sol and not Opus:** the same rules raised on average (9.75 each) and as many questions, at a third of the credits. A story costs about 27 credits more than on Luna (about 15% of a 150 to 210 credit story); Opus would add 50 to 60%. Sol also keeps investigate on the model family implement, review and the handoff rules were tuned on.
+  - **Not measured:** root causes on bug fixes with GPT-6.2 Sol (Luna was 58 of 70 on the bug-fix set). The README's advice to re-run investigate on Sol when the cause is unconfirmed now says to check that the Luna fallback was not used. Cost about 725 credits.
 
 ## 2026-12-06
 

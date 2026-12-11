@@ -1,7 +1,7 @@
 ---
 name: "investigate"
 description: "Read-only investigation of any Angular + Java project (Maven/Gradle, Spring/Jakarta/plain Java, REST/SOAP/other). Produces a handoff the implement agent can act on without re-scanning."
-model: ['GPT-6 Luna (copilot)', 'gpt-6-luna']
+model: ['GPT-6.2 Sol (copilot)', 'gpt-6.2-sol', 'GPT-6 Luna (copilot)', 'gpt-6-luna']
 tools: ["read", "search", "execute"]
 handoffs:
   - agent: "implement"
