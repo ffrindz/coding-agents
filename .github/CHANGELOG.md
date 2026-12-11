@@ -27,6 +27,20 @@ Every change was tested before and after with headless Copilot CLI runs on publi
   - **Saved files:** later review stops no longer overwrite an earlier stop's `stop-N.md` and `reply-N.md` (stops are now `stop-rev1.md`, `stop-rev2.md`, ...). On resume, step numbers count failed and interrupted attempts, so their logs are kept.
   - **`--state` inside the working tree:** a read-only agent is no longer stopped for "changing files" because of the run folder's own files.
 
+- **examples agent (prototype) before development: tested, not added yet.** Question: the fixes that failed were mostly scenarios nobody wrote into the story. Does investigate already ask about them, or would a separate step help, one that turns each criterion into examples with values and asks the analyst about every rule the story leaves open? The prototype reads the code, writes Given/When/Then examples with blanks (`[? ...]`) for values only the analyst knows, and lists questions with today's behaviour (`path:line`). It may state a rule only when the story or the code gives it.
+  - **Test:** the three Fineract stories from the 2026-12-03 story test (chargeback undo, missed scheduler runs, savings charge history), on pre-merge snapshots with no git history and GitHub and Apache Jira blocked. Key: 18 rules in the merged fix's tests and code that the criteria do not state (10, 5 and 3; the third story is a control whose criteria cover almost everything). 2 runs per arm. Scored by Claude Opus 5.5, not blind.
+  - **Rules raised, out of 18:**
+
+    | Arm | Run 1 | Run 2 | Credits per run |
+    |---|---|---|---|
+    | investigate v3.20 (Luna, "Story mode") | 4 | 4 | about 2.5 |
+    | examples on Claude Opus 5.5 | 14 | 13 | about 62 |
+    | examples on GPT-6.2 Sol | 11.5 | 12 | about 18 |
+
+  - **investigate asked no questions in 6 of 6 runs**, even on the chargeback story, where 10 rules were open (progressive loans only, written-off and charged-off loans, the extra installment after maturity, overpaid loans, interest recalculation, whether the repayment stays locked). It settled the rules it noticed itself, in its plan. So the gap is not only that the questions come too late: investigate does not ask them.
+  - **examples** found 9 of 10 chargeback rules on Opus (7.5 and 8 on GPT-6.2 Sol), and the scheduler race a review blocker had to catch in the story test: re-registering a job on resume clears the running flag of a job that is still running. No rule was stated as fact without a source in the runs read in full. About 2 to 3 of its 7 to 12 questions per run were low value (reversal external IDs, holiday checks, event names). Missed in every run of every arm: resume skipping jobs with nothing missed, and the daylight-saving end hour.
+  - **Decision:** not added yet. Three stories, 2 runs each, scored by the same model family as one arm, and raising a rule is not the same as getting the analyst's answer right. Next: a trial with an analyst on 2 or 3 real stories, on GPT-6.2 Sol (about 85% of Opus's hits at under a third of the credits). Separately, why investigate's question rule never fired here is worth a look. Cost about 500 credits.
+
 ## 2026-12-06
 
 - **review on other models: tested, not adopted.** Same review v3.38 and saved diffs with a verified real defect from the Fineract and web-app test. Graded blind: Gemini 4 Neon for GPT and Claude reviews, Claude Opus 5.5 when a Gemini model was compared.
