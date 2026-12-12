@@ -13,7 +13,7 @@ class State:
 
 G = State()
 
-VERSION = '1.16'
+VERSION = '1.17'
 ENTRY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'story-ctl.py')   # the script the chat starts runs with
 
 READ_ONLY_DENY = ['write', 'shell(git push)', 'shell(git commit)', 'shell(git reset)', 'shell(git checkout)',

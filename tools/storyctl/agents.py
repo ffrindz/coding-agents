@@ -44,9 +44,28 @@ def stop_requested():
     signal cannot reach the worker, which runs without a console, so the worker checks for this file instead."""
     return bool(G.S) and os.path.exists(os.path.join(G.S, 'stop.request'))
 
-def cmd_length(cmd):
-    if os.name == 'nt': return len(subprocess.list2cmdline(cmd))
+def cmd_length(cmd, nt=os.name == 'nt'):
+    # Windows counts the line in UTF-16 code units, so a character outside the Basic Multilingual Plane (an emoji) counts twice
+    if nt: return len(subprocess.list2cmdline(cmd).encode('utf-16-le')) // 2
     return max(len(x.encode('utf-8')) for x in cmd)
+
+GROUP_KW = {'creationflags': 0x00000200} if os.name == 'nt' else {'start_new_session': True}   # CREATE_NEW_PROCESS_GROUP
+
+def kill_tree(p):
+    """Stop an agent and everything it started (a build, a test JVM, a dev server), not only the agent process."""
+    if os.name == 'nt':
+        subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True)
+    else:
+        for sig in (signal.SIGTERM, signal.SIGKILL):
+            try: os.killpg(p.pid, sig)
+            except OSError: break
+            try: p.wait(timeout=5); break
+            except subprocess.TimeoutExpired: pass
+        try: os.killpg(p.pid, signal.SIGKILL)          # children that outlived the agent itself
+        except OSError: pass
+    try: p.kill()
+    except OSError: pass
+    p.wait()
 
 def copilot_cmd(agent, prompt, sid, deny):
     cmd = ['copilot', '--agent', agent, '-p', prompt, '--allow-all-tools', '--session-id', sid]
@@ -97,14 +116,14 @@ def run_agent(agent, prompt, label, read_only):
             if os.path.exists(base + '.events'):
                 G.LIVE['act'] = Activity(base + '.events'); G.LIVE['acts'] = G.LIVE['act'].read(); set_status('running', step=label, agent=agent)
             if os.path.exists(base + '.sh'):
-                p = subprocess.Popen(['sh', base + '.sh'], cwd=G.ROOT)
+                p = subprocess.Popen(['sh', base + '.sh'], cwd=G.ROOT, **GROUP_KW)
                 try:
                     while True:
                         try: p.wait(timeout=0.2); break
                         except subprocess.TimeoutExpired: pass
                         if stop_requested(): raise KeyboardInterrupt
                 except BaseException:
-                    p.kill(); p.wait(); raise
+                    kill_tree(p); raise
             if os.path.exists(base + '.exit'):
                 code = int(open(base + '.exit', encoding='utf-8').read().strip() or 0)
             if os.path.exists(base + '.credits'):
@@ -118,7 +137,7 @@ def run_agent(agent, prompt, label, read_only):
             act = Activity(ev); G.LIVE['acts'] = act.acts; G.LIVE['act'] = act
             lf = os.path.join(G.S, f'{G.step:02d}-{label}.stdout.txt')
             with open(lf, 'w', encoding='utf-8') as out_f:
-                try: p = subprocess.Popen(cmd, stdout=out_f, stderr=subprocess.STDOUT, cwd=G.ROOT)
+                try: p = subprocess.Popen(cmd, stdout=out_f, stderr=subprocess.STDOUT, cwd=G.ROOT, **GROUP_KW)
                 except OSError as e:            # copilot missing, or the system refused the command line
                     jwrite({'type': 'fail', 'agent': agent, 'label': label, 'code': -1, 'credits': 0, 'seconds': 0, 'model': ''})
                     stop_with(f'Stopped — the Copilot CLI could not be started for {label}: {e}. Check that `copilot` runs '
@@ -137,7 +156,7 @@ def run_agent(agent, prompt, label, read_only):
                         except (Exception, SystemExit) as e:
                             if not warned: print(f'[story-ctl] live view not updated: {e!r}', file=sys.stderr); warned = True
                 except BaseException:
-                    p.kill(); p.wait(); raise
+                    kill_tree(p); raise
             code = p.returncode
             log = open(lf, encoding='utf-8', errors='replace').read()
             cr = credits_in(log)

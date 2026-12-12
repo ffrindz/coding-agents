@@ -21,7 +21,7 @@ def snapshot():
     rc, _ = git('rev-parse', '--is-inside-work-tree')
     if rc: return None
     h = hashlib.sha256()
-    for args in (('status', '--porcelain=v1', '-uall', *not_run_folder()), ('diff', '--binary', 'HEAD'), ('diff', '--binary', '--cached')):
+    for args in (('status', '--porcelain=v1', '-uall', *not_run_folder()), ('diff', '--binary', 'HEAD', *not_run_folder()), ('diff', '--binary', '--cached', *not_run_folder())):
         h.update(git(*args)[1])
     _, out = git('ls-files', '-o', '--exclude-standard', '-z')
     for f in sorted(x for x in out.decode(errors='replace').split('\0') if x):

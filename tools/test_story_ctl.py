@@ -1015,6 +1015,30 @@ class Chat(unittest.TestCase):
         self.chat('resume'); self.assertEqual(self.wait()['where'], 'the resume of an interrupted step')
         self.chat('retry'); self.assertEqual(self.wait()['result'], 'Approved')
 
+    def test_stop_ends_what_the_agent_started(self):
+        """A stop ends the agent's children too (a build or test run it started), not only the agent."""
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, implement_1_sh='(sleep 30; echo late >> leak.txt) & echo $! > child.pid; sleep 20',
+                    implement_2=IMPL, review_1=APPROVE)
+        self.chat(STORY); self.wait(); self.chat('go'); time.sleep(1.5)
+        self.chat('stop'); self.assertEqual(self.wait()['state'], 'interrupted')
+        pid = int(open(os.path.join(self.repo, 'child.pid')).read()); time.sleep(0.5)
+        self.assertFalse(sc_alive(pid), 'the agent\'s child process is still running after stop')
+
+    def test_resume_twice_at_once_starts_one_worker(self):
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, implement_1_sh='echo half >> Foo.java; sleep 20',
+                    implement_2=IMPL, review_1=APPROVE)
+        self.chat(STORY); self.wait(); self.chat('go'); time.sleep(1.5)
+        self.chat('stop'); self.assertEqual(self.wait()['state'], 'interrupted')
+        for sid in ('sid-2', 'sid-3'): self.hook('resume', sid)            # two new chats, same repository
+        ps = [subprocess.Popen([sys.executable, CTL, '--chat', '--fake', self.fake, '--no-open'], cwd=self.repo,
+                               env=dict(self.env, COPILOT_AGENT_SESSION_ID=sid),
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) for sid in ('sid-2', 'sid-3')]
+        outs = [p.communicate(timeout=60)[0] for p in ps]
+        self.assertEqual(sum('Resuming' in o for o in outs), 1, outs)
+        self.assertEqual(self.wait()['where'], 'the resume of an interrupted step')
+        starts = [l for l in open(os.path.join(self.run_dir(), 'ctl.log')) if 'resum' in l.lower()]
+        self.assertLessEqual(len([l for l in starts if 'interrupted step' in l]), 1, starts)
+
     def test_bad_effort_value_is_the_chat_reply(self):
         self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=APPROVE)
         good = dict(self.env); self.env['STORY_CTL_EFFORT_IMPLEMENT'] = 'hgih'
@@ -1380,6 +1404,25 @@ class Helpers(unittest.TestCase):
                     mode = n.args[1].value if len(n.args) > 1 and isinstance(n.args[1], ast.Constant) else 'r'
                     if 'b' in mode: continue
                     self.assertIn('encoding', [k.arg for k in n.keywords], f'{os.path.basename(f)}:{n.lineno}')
+
+    def test_windows_command_length_counts_utf16_units(self):
+        self.assertGreater(sc.cmd_length(['copilot', '-p', '\U0001F600' * 16500], nt=True), sc.CMD_LIMIT if os.name == 'nt' else 32000)
+        self.assertEqual(sc.cmd_length(['a', 'bc'], nt=True), 4)
+
+    def test_snapshot_ignores_tracked_files_in_the_run_folder(self):
+        d = tempfile.mkdtemp(); g = lambda *a: subprocess.run(['git', *a], cwd=d, check=True, capture_output=True)
+        old = (sc.G.ROOT, sc.G.S)
+        try:
+            g('init', '-q'); os.makedirs(os.path.join(d, 'run')); open(os.path.join(d, 'run', 'x.md'), 'w').write('a')
+            open(os.path.join(d, 'A.java'), 'w').write('a'); g('add', '.'); g('-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-qm', 'i')
+            cwd = os.getcwd(); os.chdir(d)
+            try:
+                sc.G.ROOT, sc.G.S = d, os.path.join(d, 'run'); h = sc.snapshot()
+                open(os.path.join(d, 'run', 'x.md'), 'w').write('b'); self.assertEqual(sc.snapshot(), h)
+                open(os.path.join(d, 'A.java'), 'w').write('b'); self.assertNotEqual(sc.snapshot(), h)
+            finally: os.chdir(cwd)
+        finally:
+            sc.G.ROOT, sc.G.S = old; shutil.rmtree(d, ignore_errors=True)
 
     def test_command_line_length_is_checked(self):
         self.assertGreater(sc.cmd_length(['copilot', '-p', 'x' * 200000]), sc.CMD_LIMIT)

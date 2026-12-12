@@ -361,11 +361,16 @@ def chat_reply(ch, msg):
     if st['state'] == 'interrupted' or (st['state'] == 'ended' and st.get('resumable')):
         if word not in ('resume', 'continue', 'go', 'retry'):
             return describe(run, st)
-        other, ost = active_run(exclude=run)
-        if other: return f'Another story in this repository is {ost["state"]} (run {os.path.basename(other)}); finish or stop it first.'
         if effort_problem(): return effort_problem() + ' Fix it in your environment, restart VS Code, and send `resume` again.'
-        ch.pop('pending', None); ch.pop('held', None)      # a story pasted earlier is not started by a later `go`
-        launch(['--resume', run, '--step', *passthrough()], run)
+        try:
+            with start_lock():                             # checked and started under the lock, like a new story
+                other, ost = active_run(exclude=run)
+                if other: return f'Another story in this repository is {ost["state"]} (run {os.path.basename(other)}); finish or stop it first.'
+                cur = run_status(run)                      # another message may have resumed it since it was read
+                if not (cur['state'] == 'interrupted' or (cur['state'] == 'ended' and cur.get('resumable'))): return describe(run, cur)
+                ch.pop('pending', None); ch.pop('held', None)      # a story pasted earlier is not started by a later `go`
+                launch(['--resume', run, '--step', *passthrough()], run)
+        except SystemExit as e: return str(e)
         return 'Resuming from the last finished step; the next stop opens in an editor tab. Send `status` any time.'
     return describe(run, st)
 

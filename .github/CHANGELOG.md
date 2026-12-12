@@ -7,13 +7,22 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | Agent | Version | Model |
 |---|---|---|
 | investigate | v3.20 | GPT-6.2 Sol, fallback GPT-6 Luna |
-| implement | v3.18 | GPT-6.1 Sol, fallback GPT-6 Luna |
-| review | v3.38 | GPT-6.1 Sol, fallback GPT-6 Luna |
+| implement | v3.19 | GPT-6.1 Sol, fallback GPT-6 Luna |
+| review | v3.39 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | explain | v1.11 | GPT-6 Luna |
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
 ## 2026-12-12
+
+- **review v3.39, implement v3.19: review's full-suite rule matches implement v3.18.** Review v3.38 refused approval when an implement report showed "the full suite not run", and v3.18 now reports server-backed suites as not run on purpose. Review now treats the full suite as the project's normal test task for the affected modules and their dependents; end-to-end, browser and separate-server suites listed as not run with the reason don't make it incomplete. A skipped test that was the only proof of a criterion is still handled by the existing rule. Implement step 4 now names the modules that depend on the changed ones. From an outside review of the repo.
+  - **Checked on the three saved v3.18 results (about 79 credits):** on Fineract 2994, v3.38 requested changes ("approval awaits the explicitly skipped full integration suite", with an Edit line to run all of `:integration-tests:test`) although it found the fix correct with no blockers; v3.39 approved. v3.39 also approved Mifos w4162 and JHipster st6 without asking for any full-suite run. One run per version. Outputs in `~/agent-eval/keys/mixed/review-v339-check/`.
+- **story-ctl v1.17: four fixes from an outside review.** Re-run `tools/install.sh` (or `install.ps1`) to update installed copies. Each has an offline test that fails on v1.16; 113 tests pass.
+  - **Stop ends the whole process tree:** the agent runs in its own process group (Windows: `taskkill /T`), so a build or test run it started stops with it.
+  - **Resume is guarded by the start lock:** two chats resuming the same run at once start one worker.
+  - **Windows command length is counted in UTF-16 units,** as Windows does.
+  - **Change detection leaves out the run folder in tracked diffs too,** not only in status and untracked files.
+  - **Not changed:** the interrupted-step confirmation still accepts go, resume and continue as well as retry, on purpose.
 
 - **implement v3.18: step 4 names which suite to run, for any Java or Angular project.** "Run the full suite" was ambiguous: GPT-6.2 Sol ran Fineract's whole server-backed integration suite (3,589 tests, 176 minutes) on one bug. Step 4 now runs the test command the handoff or project names, otherwise the build tool's normal test task; never watch mode; only the affected projects in a monorepo; self-started containers (Testcontainers) count; end-to-end, browser and separately-hosted-server suites are skipped except the classes or specs the change touched, and reported as not run with the reason.
   - **Checked on 3 stacks, 1 run each (about 104 credits):** Fineract bug 2994 (Gradle) on GPT-6.2 Sol ran the affected modules' unit suites plus its own integration test class, and reported the whole integration suite as not run: 13 minutes and 48 credits, against 176 minutes and 89 credits with v3.16, with a fix of the same size. Mifos web app w4162 (Angular, Jest) on GPT-6.1 Sol ran all 239 Jest suites with `--watchAll=false`, plus lint and build, and skipped Playwright. JHipster st6 (Maven + Angular) on GPT-6.1 Sol ran `./mvnw verify` with its in-process integration tests. No watch mode, hangs, end-to-end runs or stray files in any diff.
