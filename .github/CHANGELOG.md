@@ -20,6 +20,10 @@ Every change was tested before and after with headless Copilot CLI runs on publi
   - **Bug root causes:** 14 of 16 (GPT-6.2 Sol 16, Luna 13). Right in both runs on 7 bugs. On the vague reversal bug (1850) it blamed overdraft-interest compounding both times and listed the missing reversal exclusion, the real cause, as checked and not found.
   - **Cost:** about 63 credits per run (42 to 120), twice GPT-6.2 Sol; 1 to 2 minutes. Cost about 1,380 credits.
   - **Decision:** investigate stays on GPT-6.2 Sol. Astra 6.3 is no better on stories, missed the hard bug, and costs twice as much.
+- **investigate v3.20 and implement v3.16 on Gemini 4 Neon: tested, not adopted.** Same stories, bugs, snapshots and keys as the GPT-6.2 Sol tests; only the model changed.
+  - **investigate, 18 of 22 runs** (paused before bugs 2891 and 2994): stories 9.5 and 7 of 18 unwritten rules (average 8.25, GPT-6.2 Sol 9.75). It planned for cumulative loans too, where the merged fix allows only progressive loans, and missed the fee and penalty portions. Bug root causes 12 of 12, including the vague reversal bug (1850) in both runs. About 77 credits per run, 2.5 times GPT-6.2 Sol; 1,388 credits.
+  - **implement, the 4 bugs Sol found hardest, cap 400 credits:** loan-maturity replay (3204) hit the cap with an untested rewrite, worse than GPT-6.2 Sol. Accruals undo (2994), recurring fee reset (2891) and withdrawal fee lookup (2952) matched Sol's fixes and gaps at 1.8 to 3.7 times the credits. The other 4 bugs were not run, by the rule to stop if Neon did no better than Sol. 732 credits.
+  - **Decision:** investigate stays on GPT-6.2 Sol and implement on GPT-6.1 Sol. Neon matches Sol at best, at 2 to 4 times the credits.
 
 ## 2026-12-10
 
