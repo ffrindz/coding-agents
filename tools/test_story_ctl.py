@@ -134,6 +134,15 @@ class Flow(unittest.TestCase):
         self.assertIn('Q1: yes, sorted by name', self.prompts('implement')[0])
         self.assertIn('Q1: yes, sorted by name', self.prompts('review')[0])
 
+    def test_every_implement_call_gets_the_story_criteria(self):
+        """The handoff here has no criteria of its own: implement still gets the story's, verbatim, in every round."""
+        self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=RC, implement_2=IMPL, review_2=APPROVE)
+        self.run_ctl(['go'])
+        ps = self.prompts('implement'); self.assertEqual(len(ps), 2)
+        for p in ps:
+            self.assertIn('Acceptance criteria (from the story, verbatim; they are the source of truth):', p)
+            self.assertIn('AC1: the list shows the thing', p); self.assertIn('AC2: an unknown id returns 404', p)
+
     def test_go_carries_no_answer(self):
         self.agents(investigate_1=HANDOFF, implement_1=IMPL, review_1=APPROVE)
         self.run_ctl(['go'])
@@ -1251,11 +1260,20 @@ class Helpers(unittest.TestCase):
     def test_verdict_counts_and_fences(self):
         self.assertEqual(sc.verdict_check('- **Verdict:** Approve — 2 of 3 criteria met; blockers: 0.')[0], None)
         self.assertEqual(sc.verdict_check('- **Verdict:** Approve — 3 of 3 criteria met; blockers: 0.')[0], 'Approve')
+        crit = '\n- **Criteria:**\n  - AC1: Met\n  - AC2: Out of scope\n  - AC3: Met'
         for ok in ('Approve — 2 of 3 criteria met; AC2 explicitly excluded by your answer; blockers: 0.',
                    'Approve — 2 of 3 criteria met (AC2 out of scope); blockers: 0.'):
-            self.assertEqual(sc.verdict_check('- **Verdict:** ' + ok, 3)[0], 'Approve', ok)
+            self.assertEqual(sc.verdict_check('- **Verdict:** ' + ok + crit, 3)[0], 'Approve', ok)
         self.assertEqual(sc.verdict_check('- **Verdict:** Approve — 2 of 3 criteria met; blockers: 0.', 3)[0], None)
         self.assertEqual(sc.verdict_check('~~~\n- **Verdict:** Approve\n~~~\n- **Verdict:** Request changes — 1 of 2 criteria met; blockers: 1.')[0], 'Request changes')
+
+    def test_approve_must_judge_every_criterion_once(self):
+        v = '- **Verdict:** Approve — all criteria met; blockers: 0.\n- **Criteria:**\n'
+        self.assertEqual(sc.verdict_check(v + '  - AC1: Met\n  - AC2: Met\n  - AC3: Met', 3)[0], 'Approve')
+        self.assertEqual(sc.verdict_check(v + '  - AC1: Met\n  - AC3: Met', 3), (None, 'Approve without a Criteria line for AC2'))
+        self.assertEqual(sc.verdict_check(v + '  - AC1: Met\n  - AC2: Met\n  - AC2: Met\n  - AC3: Met', 3),
+                         (None, 'Approve with more than one Criteria line for AC2'))
+        self.assertEqual(sc.verdict_check(v.replace('Approve', 'Request changes') + '  - AC1: Met', 3)[0], 'Request changes')
 
     def test_notify_private(self):
         d = tempfile.mkdtemp(); rec = os.path.join(d, 'rec.py'); out = os.path.join(d, 'out')

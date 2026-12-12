@@ -56,6 +56,12 @@ def verdict_check(r, n_criteria=None):
         return None, f'Approve with only {c.group(1)} of {c.group(2)} criteria met'
     if v == 'Approve' and c and n_criteria and int(c.group(2)) < n_criteria:
         return None, f'Approve counting {c.group(2)} criteria, but the story has {n_criteria}'
+    if v == 'Approve' and n_criteria:                  # every criterion of the story judged, each exactly once
+        nums = [n for n, _ in res]
+        missing = [n for n in range(1, n_criteria + 1) if n not in nums]
+        twice = sorted({n for n in nums if nums.count(n) > 1})
+        if missing: return None, 'Approve without a Criteria line for ' + ', '.join(f'AC{n}' for n in missing)
+        if twice: return None, 'Approve with more than one Criteria line for ' + ', '.join(f'AC{n}' for n in twice)
     return v, ''
 
 def verdict(r):

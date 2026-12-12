@@ -36,7 +36,9 @@ def workflow(story, criteria, base_desc, INV, IMP, REV):
 
     # 2. rounds
     rev_task = f'Review the changes on the current branch against base {base_desc}\n\nAcceptance criteria (from the story, verbatim):\n{criteria}\n\nImplement report:\n'
-    imp_prompt = 'Round 1 of 3\nImplement the task based on this handoff.\n\n' + handoff + answers_block()
+    # the story's own criteria go to every implement call, so no round depends on an agent having copied them
+    ac_block = f'\n\nAcceptance criteria (from the story, verbatim; they are the source of truth):\n{criteria}' if criteria.strip() else ''
+    imp_prompt = 'Round 1 of 3\nImplement the task based on this handoff.\n\n' + handoff + ac_block + answers_block()
     prev_edit = None
     for n in (1, 2, 3):
         impl, code = run_agent(IMP, imp_prompt, f'implement-r{n}', False)
@@ -53,7 +55,7 @@ def workflow(story, criteria, base_desc, INV, IMP, REV):
                 r = ask('Answer to your question:\n\n' + note + '\n\n---\n\n' + shown, f'impl{n}-q{k}', where)
             if not re.fullmatch(r'\s*review\.?\s*', r, re.I):
                 G.answers.append((f'During round {n} (to implement)', r))
-                impl, code = run_agent(IMP, f'Round {n} of 3\nContinue this round. Your previous report is below; the developer\'s instruction is the last answer.\n\n{impl}{answers_block()}', f'implement-r{n}b', False)
+                impl, code = run_agent(IMP, f'Round {n} of 3\nContinue this round. Your previous report is below; the developer\'s instruction is the last answer.\n\n{impl}{ac_block}{answers_block()}', f'implement-r{n}b', False)
                 G.cur['impl'] = impl
                 why2 = impl_incomplete(impl, code)
                 if why2:
@@ -95,8 +97,8 @@ def workflow(story, criteria, base_desc, INV, IMP, REV):
                 r = ask('Answer to your question:\n\n' + note + '\n\n---\n\n' + shown + tail, f'rev{n}-q{len(answers_q)}', f'the round {n} review questions', rq)
             if not is_go(r):
                 G.answers.append((f'After round {n} review', r))
-            imp_prompt = f'Round {n+1} of 3\nFix the items under Edit in this review, if any, and apply the user\'s answers to its questions.\n\n{rev}{answers_block()}'
+            imp_prompt = f'Round {n+1} of 3\nFix the items under Edit in this review, if any, and apply the user\'s answers to its questions.\n\n{rev}{ac_block}{answers_block()}'
         else:
-            imp_prompt = f'Round {n+1} of 3\nFix the items under Edit in this review.\n\n{rev}{answers_block()}'
+            imp_prompt = f'Round {n+1} of 3\nFix the items under Edit in this review.\n\n{rev}{ac_block}{answers_block()}'
 
 __all__ = [n for n in dir() if not n.startswith('__')]
