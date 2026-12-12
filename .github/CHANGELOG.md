@@ -13,6 +13,14 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
+## 2026-12-11
+
+- **investigate v3.20 on GPT-6.3 Astra: tested, not adopted.** Same 3 Fineract stories and 8 bugs as the GPT-6.2 Sol tests, 2 runs each, with the same snapshots, answer keys and prompt; only the model changed.
+  - **Stories:** 10.5 and 7.5 of 18 unwritten rules (average 9), against 9.75 for GPT-6.2 Sol and Opus 5.5. It asked the analyst questions in every run (17 in all). Chargeback 5.5 and 3.5 of 10 (GPT-6.2 Sol 6.5 and 5.5); scheduler 2 and 1.5 of 5 (Sol 1.5 and 1); charge history 3 and 2.5 of 3.
+  - **Bug root causes:** 14 of 16 (GPT-6.2 Sol 16, Luna 13). Right in both runs on 7 bugs. On the vague reversal bug (1850) it blamed overdraft-interest compounding both times and listed the missing reversal exclusion, the real cause, as checked and not found.
+  - **Cost:** about 63 credits per run (42 to 120), twice GPT-6.2 Sol; 1 to 2 minutes. Cost about 1,380 credits.
+  - **Decision:** investigate stays on GPT-6.2 Sol. Astra 6.3 is no better on stories, missed the hard bug, and costs twice as much.
+
 ## 2026-12-10
 
 - **story-ctl v1.16: ten fixes from a code review.** Re-run `tools/install.sh` (or `install.ps1`) to update installed copies. Each fix has an offline test that fails on v1.15 and passes now (109 tests). The Windows-only fixes were checked on macOS only: no Windows machine to test on.
