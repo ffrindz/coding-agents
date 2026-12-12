@@ -13,6 +13,16 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
+## 2026-12-12
+
+- **graphify for investigate, retested on cases Luna fails: not adopted.** The 2026-11-21 test could not show a gain (every setup solved every task, and the caller search used a near-unique name). This retest used cases where Luna fails today. The plan was reviewed by Gemini 4 Neon first, and the success rule was fixed before any run.
+  - **Setup:** investigate v3.20 on GPT-6 Luna; 3 arms: no graph, graph with the old search-ladder wording, graph-first wording with neutral examples. The graph was built with `graphify update` (72,000 nodes; for code, graphify's LLM step adds nothing), plus the graphify skill as a project skill in the graph copies only. 5 cases (stale interest 2910, vague reversal 1850, chargeback story; 2957 and 3205 as no-regression checks), 3 runs each, mixed order, 45 runs graded blind with arm labels and graph mentions removed.
+  - **Result:** identical in every arm. 2910: 0.5 in all 9 runs (right code, link to external events not explained). 1850: 0 in all 9. Chargeback rules: 7.5, 7.5 and 6.5 of 30. 2957 and 3205 right in all runs. Credits per run 3.2 without the graph, 3.7 and 3.9 with it.
+  - **Why:** for 1850 the graph links the job to the wrapper that miscounts, but the cause is a column the query never reads, which no graph shows. For 2910 the graph has no edge from the event serializer to the interest provider, because Spring injects it at runtime. Luna found the right code in every run; it failed on reasoning, which GPT-6.2 Sol does with plain grep.
+  - **Setup flaw found and fixed:** `graphify-out` was listed in the snapshots' git exclude file, which hid it from Copilot's file search, so some graph runs never saw the graph. All 23 graph runs from before the fix were discarded and rerun.
+  - **Not tested:** ast-grep for large refactors in implement, and finding every caller of a short, reused name, where structural search should help most.
+  - **Cost:** about 260 credits (161 scored, 78 discarded, 20 for the plan review).
+
 ## 2026-12-11
 
 - **investigate v3.20 on GPT-6.3 Astra: tested, not adopted.** Same 3 Fineract stories and 8 bugs as the GPT-6.2 Sol tests, 2 runs each, with the same snapshots, answer keys and prompt; only the model changed.
