@@ -7,13 +7,17 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | Agent | Version | Model |
 |---|---|---|
 | investigate | v3.20 | GPT-6.2 Sol, fallback GPT-6 Luna |
-| implement | v3.16 | GPT-6.1 Sol, fallback GPT-6 Luna |
+| implement | v3.18 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | review | v3.38 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | explain | v1.11 | GPT-6 Luna |
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
 ## 2026-12-12
+
+- **implement v3.18: step 4 names which suite to run, for any Java or Angular project.** "Run the full suite" was ambiguous: GPT-6.2 Sol ran Fineract's whole server-backed integration suite (3,589 tests, 176 minutes) on one bug. Step 4 now runs the test command the handoff or project names, otherwise the build tool's normal test task; never watch mode; only the affected projects in a monorepo; self-started containers (Testcontainers) count; end-to-end, browser and separately-hosted-server suites are skipped except the classes or specs the change touched, and reported as not run with the reason.
+  - **Checked on 3 stacks, 1 run each (about 104 credits):** Fineract bug 2994 (Gradle) on GPT-6.2 Sol ran the affected modules' unit suites plus its own integration test class, and reported the whole integration suite as not run: 13 minutes and 48 credits, against 176 minutes and 89 credits with v3.16, with a fix of the same size. Mifos web app w4162 (Angular, Jest) on GPT-6.1 Sol ran all 239 Jest suites with `--watchAll=false`, plus lint and build, and skipped Playwright. JHipster st6 (Maven + Angular) on GPT-6.1 Sol ran `./mvnw verify` with its in-process integration tests. No watch mode, hangs, end-to-end runs or stray files in any diff.
+  - **Not measured:** the old wording on the two GPT-6.1 Sol cases; the change only states what 6.1 Sol already did. Results in `~/agent-eval/keys/mixed/implement-step4-check/`.
 
 - **investigate: "Siblings" rule (compare 2 or 3 similar existing operations), tested on a new mixed set: not adopted.**
   - **Mixed test set (new, kept in `~/agent-eval/keys/mixed`):** 12 cases in 4 groups so a change can't be tuned to one project: Java backend bugs (Fineract 6776, 6767, 6895, 6905), Angular bugs (Mifos web app w4118, w4129, w4162), full-stack Spring Boot + Angular stories (JHipster st6, st9, st11) and domain-heavy stories (Fineract chargeback undo, scheduler). Answer key 42 points. Adoption rule: better overall and no group lower.
