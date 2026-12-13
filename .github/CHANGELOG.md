@@ -15,6 +15,11 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 
 ## 2026-12-12
 
+- **Install scripts check the install; story-ctl v1.19 follows COPILOT_HOME.** Re-run `tools/install.sh` (or `install.ps1`).
+  - **Self-check after copying (macOS, Linux and Windows):** Python found; all agent files in the agents folder Copilot uses; installed controller version equals the repository's; the controller starts; the story agent's guard allows the exact command in `story.agent.md` and denies another one. Ends with "Install verified (story-ctl <version>)" or lists each failure and exits 1. On Windows this fixes a false "OK": PowerShell does not stop on a failing program, and the old script never read its exit code.
+  - **COPILOT_HOME:** when set, the agents are installed to `$COPILOT_HOME/agents` (with a note that VS Code may still read the default folder), and story-ctl reads Copilot's session logs from there.
+  - **Tested:** `install.sh` on macOS (clean install, a deliberately broken install, and COPILOT_HOME); 116 offline tests pass. `install.ps1` has not been run yet: no PowerShell on the test machine.
+
 - **story-ctl v1.18: criteria owned by the controller.** Re-run `tools/install.sh` (or `install.ps1`) to update installed copies. From an outside review of the workflow; 115 offline tests pass, and each new test fails on v1.17.
   - **Every implement call gets the story's criteria verbatim** (round 1, rounds 2 and 3, and the continue call after an unfinished round), not only investigate's copy in the handoff or the review report.
   - **Approve must judge every criterion exactly once:** an Approve without one Criteria line for each of AC1 to ACN, or with a criterion listed twice, is rejected and review gets its usual retry. Over 94 saved Approve reports from earlier runs, the rule rejected none.

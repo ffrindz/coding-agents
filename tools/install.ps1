@@ -1,9 +1,12 @@
-# Install the agents and the story-ctl controller for VS Code and the Copilot CLI (Windows).
+# Install the agents and the story-ctl controller for VS Code and the Copilot CLI (Windows), then check the install.
 # usage: powershell -ExecutionPolicy Bypass -File tools\install.ps1     (from the root of this repository)
 $ErrorActionPreference = 'Stop'
 Set-Location (Join-Path $PSScriptRoot '..')
-$ag = Join-Path $env:USERPROFILE '.copilot\agents'
+# where the Copilot CLI looks: COPILOT_HOME when set, else .copilot in your user profile
+$ch = if ($env:COPILOT_HOME) { $env:COPILOT_HOME } else { Join-Path $env:USERPROFILE '.copilot' }
+$ag = Join-Path $ch 'agents'
 $sc = Join-Path $env:USERPROFILE '.story-ctl'
+if ($env:COPILOT_HOME) { Write-Host "NOTE: COPILOT_HOME is set, so the agents go to $ag. VS Code may still read $env:USERPROFILE\.copilot\agents; if the story agent is missing from its agent picker, copy them there too." }
 New-Item -ItemType Directory -Force -Path $ag, $sc | Out-Null
 # a linked agents folder (symlink or junction to this repository) needs no copy; copying a file onto itself fails
 $agTarget = (Get-Item $ag).Target
@@ -20,13 +23,38 @@ if (Test-Path $pk) { Remove-Item -Recurse -Force $pk }
 New-Item -ItemType Directory -Force -Path $pk | Out-Null
 Copy-Item -Path 'tools\storyctl\*.py' -Destination $pk -Force
 Write-Host "controller copied to $sc (story-ctl.py and the storyctl package)"
-$hasPy = [bool](Get-Command py -ErrorAction SilentlyContinue)
-if (-not $hasPy) { Write-Warning "The Python launcher 'py' was not found; the story agent runs 'py'. Install Python from python.org (it includes py)." }
 if (-not (Get-Command copilot -ErrorAction SilentlyContinue)) { Write-Warning "The Copilot CLI (copilot) is not on PATH; the story agent runs the agents through it." }
 if (-not (Get-Command code -ErrorAction SilentlyContinue)) { Write-Host "NOTE: 'code' is not on PATH, so stops will not open in an editor tab by themselves; use the link in the chat instead." }
-if ($hasPy) {
-    & py (Join-Path $sc 'story-ctl.py') --help | Out-Null
-    Write-Host "OK. In VS Code, open a new chat, choose the story agent and paste a story."
-} else {
-    Write-Host "Files copied. Install Python, then open a new chat in VS Code, choose the story agent and paste a story."
+
+# ---- check the install ----
+# PowerShell does not stop when a program fails, so every check reads the program's exit code or output itself
+$ErrorActionPreference = 'Continue'
+$failed = @()
+if (-not (Get-Command py -ErrorAction SilentlyContinue)) {
+    Write-Host "FAILED: the Python launcher 'py' was not found; the story agent runs 'py'. Install Python from python.org (it includes py), then run this script again."
+    exit 1
 }
+Write-Host ("python: " + ((& py --version 2>&1) | Out-String).Trim())
+$script = Join-Path $sc 'story-ctl.py'
+foreach ($f in Get-ChildItem -Path '*.agent.md') {
+    if (-not (Test-Path (Join-Path $ag $f.Name))) { $failed += "agent file $($f.Name) is missing from $ag" }
+}
+$want = ((Select-String -Path 'tools\storyctl\state.py' -Pattern "^VERSION = '(.*)'").Matches[0].Groups[1].Value)
+$got = ((& py -c "import sys; sys.path.insert(0, sys.argv[1]); from storyctl.state import VERSION; print(VERSION)" $sc 2>&1) | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or $got -ne $want) { $failed += "installed controller is version '$got', this repository has $want" }
+& py $script --help *> $null
+if ($LASTEXITCODE -ne 0) { $failed += "the installed controller does not start: run py `"$script`" --help to see why" }
+# the story agent's guard, fed the exact command story.agent.md runs, and one it must refuse
+$okCmd = @{ toolName = 'powershell'; toolArgs = @{ command = 'py "$env:USERPROFILE\.story-ctl\story-ctl.py" --chat' } } | ConvertTo-Json -Compress
+$badCmd = @{ toolName = 'powershell'; toolArgs = @{ command = 'Remove-Item -Recurse src' } } | ConvertTo-Json -Compress
+$allow = (($okCmd | & py $script --hook-guard 2>&1) | Out-String).Trim()
+$deny = (($badCmd | & py $script --hook-guard 2>&1) | Out-String).Trim()
+if ($allow -ne '{}') { $failed += "the story agent's guard refuses its own command, so every story would be blocked ($allow)" }
+if ($deny -notmatch '"deny"') { $failed += "the story agent's guard allows other commands ($deny)" }
+
+if ($failed.Count -gt 0) {
+    foreach ($m in $failed) { Write-Host "FAILED: $m" }
+    Write-Host "Install NOT verified: fix the items above and run this script again."
+    exit 1
+}
+Write-Host "Install verified (story-ctl $want). In VS Code, open a new chat, choose the story agent and paste a story."

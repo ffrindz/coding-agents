@@ -1,9 +1,11 @@
 #!/bin/sh
-# Install the agents and the story-ctl controller for VS Code and the Copilot CLI (macOS, Linux).
+# Install the agents and the story-ctl controller for VS Code and the Copilot CLI (macOS, Linux), then check the install.
 # usage: sh tools/install.sh        (from the root of this repository)
 set -e
 cd "$(dirname "$0")/.."
-AG="$HOME/.copilot/agents"; SC="$HOME/.story-ctl"
+CH="${COPILOT_HOME:-$HOME/.copilot}"          # where the Copilot CLI looks (COPILOT_HOME, else ~/.copilot)
+AG="$CH/agents"; SC="$HOME/.story-ctl"
+[ -n "$COPILOT_HOME" ] && echo "NOTE: COPILOT_HOME is set, so the agents go to $AG. VS Code may still read ~/.copilot/agents; if the story agent is missing from its agent picker, copy them there too."
 mkdir -p "$AG" "$SC"
 if [ "$(cd "$AG" && pwd -P)" != "$(pwd -P)" ]; then
   cp ./*.agent.md "$AG/"
@@ -14,11 +16,30 @@ fi
 cp tools/story-ctl.py "$SC/story-ctl.py"
 rm -rf "$SC/storyctl" && mkdir -p "$SC/storyctl" && cp tools/storyctl/*.py "$SC/storyctl/"
 echo "controller copied to $SC (story-ctl.py and the storyctl package)"
-PY=1; command -v python3 >/dev/null || { PY=0; echo "WARNING: python3 not found; the story agent needs Python 3"; }
 command -v copilot >/dev/null || echo "WARNING: the Copilot CLI (copilot) is not on PATH; the story agent runs the agents through it"
 command -v code >/dev/null || echo "NOTE: the 'code' command is not on PATH, so stops will not open in an editor tab by themselves (VS Code: Shell Command: Install 'code' command in PATH); use the link in the chat instead"
-if [ "$PY" = 1 ]; then
-  python3 "$SC/story-ctl.py" --help >/dev/null && echo "OK. In VS Code, open a new chat, choose the story agent and paste a story."
-else
-  echo "Files copied. Install Python 3, then open a new chat in VS Code, choose the story agent and paste a story."
+
+# ---- check the install ----
+FAILED=0
+fail() { echo "FAILED: $1"; FAILED=1; }
+if ! command -v python3 >/dev/null; then
+  echo "FAILED: python3 not found; the story agent runs python3. Install Python 3, then run this script again."; exit 1
 fi
+echo "python: $(python3 --version 2>&1)"
+for f in ./*.agent.md; do
+  [ -f "$AG/$(basename "$f")" ] || fail "agent file $(basename "$f") is missing from $AG"
+done
+WANT=$(sed -n "s/^VERSION = '\(.*\)'/\1/p" tools/storyctl/state.py)
+GOT=$(python3 -c "import sys; sys.path.insert(0, sys.argv[1]); from storyctl.state import VERSION; print(VERSION)" "$SC" 2>&1) || true
+[ "$GOT" = "$WANT" ] || fail "installed controller is version '$GOT', this repository has $WANT"
+python3 "$SC/story-ctl.py" --help >/dev/null 2>&1 || fail "the installed controller does not start: run python3 $SC/story-ctl.py --help to see why"
+# the story agent's guard, fed the exact command story.agent.md runs, and one it must refuse
+ALLOW=$(printf '%s' '{"toolName":"bash","toolArgs":{"command":"python3 ~/.story-ctl/story-ctl.py --chat"}}' | python3 "$SC/story-ctl.py" --hook-guard 2>&1) || true
+DENY=$(printf '%s' '{"toolName":"bash","toolArgs":{"command":"rm -rf src"}}' | python3 "$SC/story-ctl.py" --hook-guard 2>&1) || true
+[ "$ALLOW" = "{}" ] || fail "the story agent's guard refuses its own command, so every story would be blocked ($ALLOW)"
+case "$DENY" in *'"deny"'*) ;; *) fail "the story agent's guard allows other commands ($DENY)";; esac
+
+if [ "$FAILED" = 1 ]; then
+  echo "Install NOT verified: fix the items above and run this script again."; exit 1
+fi
+echo "Install verified (story-ctl $WANT). In VS Code, open a new chat, choose the story agent and paste a story."

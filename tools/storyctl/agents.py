@@ -133,7 +133,7 @@ def run_agent(agent, prompt, label, read_only):
         else:
             sid = str(uuid.uuid4())
             cmd = copilot_cmd(agent, prompt, sid, deny)
-            ev = os.path.expanduser(f'~/.copilot/session-state/{sid}/events.jsonl')
+            ev = session_log(sid)
             act = Activity(ev); G.LIVE['acts'] = act.acts; G.LIVE['act'] = act
             lf = os.path.join(G.S, f'{G.step:02d}-{label}.stdout.txt')
             with open(lf, 'w', encoding='utf-8') as out_f:
@@ -165,7 +165,7 @@ def run_agent(agent, prompt, label, read_only):
             ev = ev if os.path.exists(ev) else None
             if not ev:
                 old_sid = (re.findall(r'resume=([0-9a-f-]+)', log) or [None])[-1]
-                ev = os.path.expanduser(f'~/.copilot/session-state/{old_sid}/events.jsonl') if old_sid else None
+                ev = session_log(old_sid) if old_sid else None
             if ev and os.path.exists(ev):
                 for l in open(ev, encoding='utf-8', errors='replace'):
                     try: e = json.loads(l)

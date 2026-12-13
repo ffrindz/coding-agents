@@ -786,6 +786,7 @@ class Chat(unittest.TestCase):
         self.env = dict(os.environ, STORY_CTL_NOTIFY='0', STORY_CTL_HOME=self.home, STORY_CTL_LOG=os.path.join(self.t, 'runs.jsonl'),
                         HOME=self.uhome, COPILOT_AGENT_SESSION_ID='sid-1')
         self.env.pop('STORY_CTL_EDITOR', None)
+        self.env.pop('COPILOT_HOME', None)
 
     def tearDown(self):
         shutil.rmtree(self.t, ignore_errors=True)
@@ -1108,6 +1109,13 @@ class Chat(unittest.TestCase):
         d = os.path.join(self.uhome, '.copilot', 'session-state', 'sid-9'); os.makedirs(d)
         open(os.path.join(d, 'events.jsonl'), 'w').write(json.dumps({'type': 'user.message', 'id': 'e1', 'data': {'content': STORY}}) + '\n')
         self.assertIn('Started', self.chat('ignored', sid='sid-9', hook=False))
+
+    def test_session_log_follows_copilot_home(self):
+        self.agents(investigate_1=HANDOFF)
+        ch = os.path.join(self.t, 'copilot-home'); self.env['COPILOT_HOME'] = ch
+        d = os.path.join(ch, 'session-state', 'sid-8'); os.makedirs(d)
+        open(os.path.join(d, 'events.jsonl'), 'w').write(json.dumps({'type': 'user.message', 'id': 'e1', 'data': {'content': STORY}}) + '\n')
+        self.assertIn('Started', self.chat('ignored', sid='sid-8', hook=False))
 
     def test_outside_a_repository(self):
         os.makedirs(os.path.join(self.t, 'plain'))

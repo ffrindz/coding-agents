@@ -116,7 +116,7 @@ def read_message():
         e = json.load(open(max(cand, key=os.path.getmtime), encoding='utf-8'))
         return e['sessionId'], e['prompt'], e['ts']
     if sid:
-        ev = os.path.expanduser(f'~/.copilot/session-state/{sid}/events.jsonl')
+        ev = session_log(sid)
         if os.path.exists(ev):
             last = None
             for l in open(ev, encoding='utf-8', errors='replace'):

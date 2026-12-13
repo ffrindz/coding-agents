@@ -13,7 +13,7 @@ class State:
 
 G = State()
 
-VERSION = '1.18'
+VERSION = '1.19'
 ENTRY = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'story-ctl.py')   # the script the chat starts runs with
 
 READ_ONLY_DENY = ['write', 'shell(git push)', 'shell(git commit)', 'shell(git reset)', 'shell(git checkout)',
@@ -23,6 +23,11 @@ WRITE_DENY = ['shell(git push)']
 
 EFFORT_DEFAULT = {'implement': 'high', 'review': 'high'}   # what the agents were tested at; the others use the model's default
 EFFORT_LEVELS = ('none', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max')
+
+def session_log(sid):
+    """Copilot's session log for a session id: under $COPILOT_HOME when set (as the Copilot CLI does), else ~/.copilot."""
+    base = os.environ.get('COPILOT_HOME') or os.path.expanduser('~/.copilot')
+    return os.path.join(base, 'session-state', sid, 'events.jsonl')
 
 def write_json_atomic(path, data):
     """Write JSON so a reader sees the old file or the new one, never a cut-off one (a write killed half way)."""
