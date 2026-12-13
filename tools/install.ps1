@@ -23,7 +23,6 @@ if (Test-Path $pk) { Remove-Item -Recurse -Force $pk }
 New-Item -ItemType Directory -Force -Path $pk | Out-Null
 Copy-Item -Path 'tools\storyctl\*.py' -Destination $pk -Force
 Write-Host "controller copied to $sc (story-ctl.py and the storyctl package)"
-if (-not (Get-Command copilot -ErrorAction SilentlyContinue)) { Write-Warning "The Copilot CLI (copilot) is not on PATH; the story agent runs the agents through it." }
 if (-not (Get-Command code -ErrorAction SilentlyContinue)) { Write-Host "NOTE: 'code' is not on PATH, so stops will not open in an editor tab by themselves; use the link in the chat instead." }
 
 # ---- check the install ----
@@ -36,6 +35,20 @@ if (-not (Get-Command py -ErrorAction SilentlyContinue)) {
 }
 Write-Host ("python: " + ((& py --version 2>&1) | Out-String).Trim())
 $script = Join-Path $sc 'story-ctl.py'
+# story-ctl starts copilot without a shell, which on Windows finds only copilot.exe, not an npm copilot.cmd or .ps1 wrapper
+$cpExe = Get-Command copilot.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+$cpAny = Get-Command copilot -ErrorAction SilentlyContinue | Select-Object -First 1
+if ($cpExe) {
+    $cpVer = ((& $cpExe.Source --version 2>&1) | Out-String).Trim()
+    if ($LASTEXITCODE -eq 0) { Write-Host "copilot: $cpVer ($($cpExe.Source))" }
+    else { $failed += "the Copilot CLI at $($cpExe.Source) does not start ($cpVer)" }
+} elseif ($cpAny) {
+    $failed += "the Copilot CLI found is $($cpAny.Source), a wrapper script; story-ctl can only start copilot.exe. Install the standalone Copilot CLI (for example with winget) so that copilot.exe is on PATH"
+} else {
+    $failed += "the Copilot CLI (copilot.exe) is not on PATH; story-ctl runs every agent through it. Install it and sign in, then run this script again"
+}
+if (Get-Command git -ErrorAction SilentlyContinue) { Write-Host ("git: " + ((& git --version 2>&1) | Out-String).Trim()) }
+else { $failed += "git is not on PATH; story-ctl needs it to track the working tree" }
 foreach ($f in Get-ChildItem -Path '*.agent.md') {
     if (-not (Test-Path (Join-Path $ag $f.Name))) { $failed += "agent file $($f.Name) is missing from $ag" }
 }

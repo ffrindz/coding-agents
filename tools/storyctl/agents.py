@@ -54,7 +54,10 @@ GROUP_KW = {'creationflags': 0x00000200} if os.name == 'nt' else {'start_new_ses
 def kill_tree(p):
     """Stop an agent and everything it started (a build, a test JVM, a dev server), not only the agent process."""
     if os.name == 'nt':
-        subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True)
+        r = subprocess.run(['taskkill', '/T', '/F', '/PID', str(p.pid)], capture_output=True, text=True, errors='replace')
+        if r.returncode not in (0, 128):     # 128: the process had already ended
+            print(f'[story-ctl] could not stop every process the agent started (taskkill exit {r.returncode}: '
+                  f'{(r.stdout + r.stderr).strip()[:200]}); check Task Manager for java, node or copilot processes', file=sys.stderr)
     else:
         for sig in (signal.SIGTERM, signal.SIGKILL):
             try: os.killpg(p.pid, sig)

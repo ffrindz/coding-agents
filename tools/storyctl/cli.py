@@ -13,6 +13,10 @@ from .workflow import *
 from .chat import *
 
 def main(argv=None):
+    if os.name == 'nt':                  # a character the console code page lacks is shown as ?, never a crash
+        for st in (sys.stdout, sys.stderr):
+            try: st.reconfigure(errors='replace')
+            except (AttributeError, ValueError): pass
     ap = argparse.ArgumentParser()
     ap.add_argument('story', nargs='?'); ap.add_argument('--base', default='HEAD'); ap.add_argument('--reply-cmd')
     ap.add_argument('--cap', type=int, default=300); ap.add_argument('--state')

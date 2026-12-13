@@ -42,7 +42,12 @@ def home():
     return os.environ.get('STORY_CTL_HOME') or os.path.expanduser('~/.story-ctl')
 
 def hook_input():
-    try: return json.loads(sys.stdin.read() or '{}')
+    """The hook's JSON from stdin, read as bytes and decoded as UTF-8: on Windows sys.stdin would use the ANSI code
+    page and alter smart quotes, emoji or accented names in a pasted story."""
+    raw = sys.stdin.buffer.read() if hasattr(sys.stdin, 'buffer') else sys.stdin.read().encode('utf-8')
+    try: text = raw.decode('utf-8-sig')
+    except UnicodeDecodeError: text = raw.decode(sys.stdin.encoding or 'utf-8', errors='replace')
+    try: return json.loads(text or '{}')
     except ValueError: return {}
 
 def hook_prompt():

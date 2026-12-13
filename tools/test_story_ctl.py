@@ -1217,6 +1217,15 @@ class Chat(unittest.TestCase):
         e = json.load(open(os.path.join(self.home, 'inbox', 'a_b.json')))
         self.assertEqual(e['prompt'], m)
 
+    def test_hook_input_is_utf8_whatever_the_console_code_page(self):
+        """Windows pipes stdin in the ANSI code page; the story must arrive byte for byte."""
+        m = 'Story: “smart” quotes – café ✓ 😀 日本\n\nAC1: the list shows the thing'
+        env = dict(self.env, PYTHONIOENCODING='cp1252')
+        p = subprocess.run([sys.executable, CTL, '--hook-prompt'], env=env, capture_output=True,
+                           input=json.dumps({'sessionId': 'u8', 'prompt': m, 'cwd': self.repo}, ensure_ascii=False).encode('utf-8'))
+        self.assertEqual(p.returncode, 0, p.stderr)
+        self.assertEqual(json.load(open(os.path.join(self.home, 'inbox', 'u8.json'), encoding='utf-8'))['prompt'], m)
+
 def sc_chat_reply(test, run, msg):
     """chat_reply on a hand-made run folder, inside the test repository."""
     old = os.getcwd(); os.chdir(test.repo)

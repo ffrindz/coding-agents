@@ -15,6 +15,12 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 
 ## 2026-12-12
 
+- **story-ctl v1.20: Windows hardening.** Re-run `tools/install.sh` (or `install.ps1`). From an outside review of Windows readiness; 117 offline tests pass.
+  - **Copilot CLI and Git are required install checks,** not warnings: story-ctl runs every agent through `copilot`. On Windows the installer also requires a real `copilot.exe`: story-ctl starts it without a shell, which cannot find an npm `copilot.cmd` or `.ps1` wrapper, so every story would have stopped at its first agent.
+  - **Hook input is read as UTF-8:** on Windows stdin used the ANSI code page, which could alter smart quotes, emoji or accented names in a pasted story before its criteria were numbered. A new test sends such a story under a cp1252 console and fails on v1.19. Output that the Windows console cannot show prints as `?` instead of crashing.
+  - **Stop reports when `taskkill` fails,** naming the processes that may still be running.
+  - **Not yet run on Windows;** next is the read-only diagnostics on the work laptop, then one full story there. Left until those results: Python without the `py` launcher, agent files in two locations under COPILOT_HOME, a Windows CI job, and narrower tool permissions than `--allow-all-tools` (a company-policy question).
+
 - **Install scripts check the install; story-ctl v1.19 follows COPILOT_HOME.** Re-run `tools/install.sh` (or `install.ps1`).
   - **Self-check after copying (macOS, Linux and Windows):** Python found; all agent files in the agents folder Copilot uses; installed controller version equals the repository's; the controller starts; the story agent's guard allows the exact command in `story.agent.md` and denies another one. Ends with "Install verified (story-ctl <version>)" or lists each failure and exits 1. On Windows this fixes a false "OK": PowerShell does not stop on a failing program, and the old script never read its exit code.
   - **COPILOT_HOME:** when set, the agents are installed to `$COPILOT_HOME/agents` (with a note that VS Code may still read the default folder), and story-ctl reads Copilot's session logs from there.
