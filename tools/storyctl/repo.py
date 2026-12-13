@@ -27,8 +27,11 @@ def snapshot():
     for f in sorted(x for x in out.decode(errors='replace').split('\0') if x):
         p = os.path.join(G.ROOT, f)
         if os.path.realpath(p).startswith(os.path.realpath(G.S) + os.sep): continue
-        try: h.update(f.encode() + open(p, 'rb').read())
-        except OSError: h.update(f.encode())
+        h.update(f.encode())
+        try:
+            with open(p, 'rb') as fh:
+                for chunk in iter(lambda: fh.read(65536), b''): h.update(chunk)
+        except OSError: pass
     return h.hexdigest()
 
 def changed_files():

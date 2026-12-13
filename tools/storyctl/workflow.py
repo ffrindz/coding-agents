@@ -60,14 +60,12 @@ def workflow(story, criteria, base_desc, INV, IMP, REV):
                 why2 = impl_incomplete(impl, code)
                 if why2:
                     stop_with(f'Stopped — implement could not finish round {n} twice ({why2})')
-        inv = field(handoff, 'Behavioural invariants')
-        inv_block = '' if (not inv or re.match(r'^(none|n/a)\b', inv, re.I)) else '\n\nBehavioural invariants from the handoff (verbatim):\n' + inv
-        rev, _ = run_agent(REV, rev_task + impl + answers_block() + inv_block, f'review-r{n}', True)
+        rev, _ = run_agent(REV, rev_task + impl + answers_block(), f'review-r{n}', True)
         G.cur['rev'] = rev
         v, bad = verdict_check(rev, sum(1 for l in criteria.splitlines() if AC_RE.match(l)))
         G.cur['verdicts'].append(verdict_line(rev).replace('- **Verdict:** ', '') if v else f'invalid ({bad})')
         if v is None:                           # one retry: show review its own report and the problem
-            rev, _ = run_agent(REV, rev_task + impl + answers_block() + inv_block + f'\n\nYour previous review report, below, could not be used: {bad}. '
+            rev, _ = run_agent(REV, rev_task + impl + answers_block() + f'\n\nYour previous review report, below, could not be used: {bad}. '
                                'Check it, then reply with one corrected report whose verdict follows your instructions and agrees with its Criteria and Findings lines.\n\n' + rev,
                                f'review-r{n}b', True)
             G.cur['rev'] = rev

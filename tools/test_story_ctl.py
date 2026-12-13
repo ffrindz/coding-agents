@@ -1459,9 +1459,52 @@ class Helpers(unittest.TestCase):
         finally:
             sc.G.ROOT, sc.G.S = old; shutil.rmtree(d, ignore_errors=True)
 
+    def test_snapshot_reads_large_untracked_files_in_chunks(self):
+        d = tempfile.mkdtemp(); old = (sc.G.ROOT, sc.G.S)
+        try:
+            subprocess.run(['git', 'init', '-q'], cwd=d, check=True)
+            big = os.path.join(d, 'dump.bin')
+            with open(big, 'wb') as f: f.write(b'x' * 300000)
+            cwd = os.getcwd(); os.chdir(d)
+            try:
+                sc.G.ROOT, sc.G.S = d, os.path.join(d, 'run'); h = sc.snapshot()
+                self.assertEqual(sc.snapshot(), h)
+                with open(big, 'r+b') as f: f.seek(250000); f.write(b'y')   # a change past the first chunk
+                self.assertNotEqual(sc.snapshot(), h)
+            finally: os.chdir(cwd)
+        finally:
+            sc.G.ROOT, sc.G.S = old; shutil.rmtree(d, ignore_errors=True)
+
+    def test_progress_runs_git_status_at_most_every_15_seconds_while_an_agent_runs(self):
+        calls = []
+        import storyctl.progress as pg
+        orig = pg.git
+        pg.git = lambda *a: (calls.append(a), (0, b' M A.java\n'))[1]
+        pg._FILES.update(key=None, t=0.0, files=[])
+        try:
+            run = {'state': 'running', 'step': 'implement-r1'}
+            for _ in range(5): self.assertEqual(pg.changed_list(run), ['A.java'])
+            self.assertEqual(len(calls), 1)                                   # repeated agent actions: one git status
+            pg._FILES['t'] -= 16; pg.changed_list(run); self.assertEqual(len(calls), 2)   # 15 seconds later
+            pg.changed_list({'state': 'running', 'step': 'review-r1'}); self.assertEqual(len(calls), 3)  # new step
+            pg.changed_list({'state': 'paused', 'step': 'review-r1', 'where': 'x'}); self.assertEqual(len(calls), 4)  # a stop
+        finally:
+            pg.git = orig
+
     def test_command_line_length_is_checked(self):
         self.assertGreater(sc.cmd_length(['copilot', '-p', 'x' * 200000]), sc.CMD_LIMIT)
         self.assertLess(sc.cmd_length(['copilot', '-p', 'x' * 1000]), sc.CMD_LIMIT)
+
+    def test_impl_incomplete_ignores_failures_implement_is_not_responsible_for(self):
+        # from a real successful run: a repository-wide lint failed in an unrelated module
+        ok = ('# Report (implement v3.19)\n- **Changed:** A.java\n- **Tests:** targeted: 18 passed; full: passed\n'
+              '- **Failing for other reasons:** Repository-wide `spotlessCheck` could not compile the legacy client because '
+              'generated SDK classes were missing.\n- **Differences from the handoff:** none.')
+        self.assertEqual(sc.impl_incomplete(ok), '')
+        bad = ok.replace('- **Tests:** targeted: 18 passed; full: passed', '- **Tests:** the build is broken; tests could not run')
+        self.assertTrue(sc.impl_incomplete(bad))
+        last = ok.replace('missing.\n- **Differences from the handoff:** none.', 'missing.\n\nCircuit breaker: please advise how to proceed.')
+        self.assertTrue(sc.impl_incomplete(last))
 
     def test_impl_incomplete(self):
         self.assertEqual(sc.impl_incomplete(IMPL), '')

@@ -13,6 +13,15 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
+## 2026-12-13
+
+- **story-ctl v1.21: no false "implement could not finish" stops.** Re-run `tools/install.sh` (or `install.ps1`). From an outside review of agents and controller together; 120 offline tests pass.
+  - **The could-not-finish check ignores implement's "Failing for other reasons" line.** It searched the whole report, so a successful run that reported an unrelated failure (Fineract 2994 in the implement v3.18 check: a repository-wide lint "could not compile the legacy client") would have paused as unfinished. Since v3.18 implement reports skipped suites and unrelated failures on purpose, so this would have come up more often. Over 430 saved implement reports: v1.20 flagged 8, v1.21 flags 7; the one dropped is that successful run, and the 7 left all really stopped.
+  - **Removed the "Behavioural invariants" pass-through to review.** Investigate no longer writes that field, so it always added nothing; review's prompt is unchanged.
+  - **The live progress page runs `git status` at most every 15 seconds while an agent works** (it ran on every agent action); a new step, a stop or the end still refreshes it.
+  - **Untracked files are hashed in 64 KB chunks,** so a large untracked file (a heap dump) is not read into memory whole.
+  - **Not adopted from that review:** a prompt through a file instead of `-p` (the 32 KB Windows limit is already checked with a clear stop, no real prompt came near it, and Copilot CLI support for it is unconfirmed); `with` blocks for one-line reads (CPython closes them at once, so no Windows lock); quoting in `--reply-cmd` (a test-only option); routing mixed statement-and-question replies to explain (only all-question replies go there, so an instruction is never lost); joining spec to story, and replacing the shared state object (design choices, no user benefit). The review also read older agent versions (implement v3.16, review v3.38).
+
 ## 2026-12-12
 
 - **story-ctl v1.20: Windows hardening.** Re-run `tools/install.sh` (or `install.ps1`). From an outside review of Windows readiness; 117 offline tests pass.

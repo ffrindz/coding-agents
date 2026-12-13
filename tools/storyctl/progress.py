@@ -20,6 +20,18 @@ def set_status(state, **kw):
     try: write_progress(st)
     except (Exception, SystemExit) as e: print(f'[story-ctl] progress page not updated: {e!r}', file=sys.stderr)
 
+_FILES = {'key': None, 't': 0.0, 'files': []}
+
+def changed_list(st):
+    """Changed files for the progress page. While an agent runs, git status is re-run at most every 15 seconds
+    (each agent action updates the page); a new step, a stop or the end always refreshes it."""
+    key = (st.get('state'), st.get('step'), st.get('where'))
+    now = time.monotonic()
+    if key != _FILES['key'] or st.get('state') != 'running' or now - _FILES['t'] >= 15:
+        _, out = git('status', '--porcelain=v1', '-uall', *not_run_folder())
+        _FILES.update(key=key, t=now, files=[l[3:] for l in out.decode(errors='replace').splitlines()])
+    return _FILES['files']
+
 def write_progress(st):
     try:
         meta_ = json.load(open(os.path.join(G.S, 'meta.json'), encoding='utf-8'))
@@ -65,8 +77,7 @@ def write_progress(st):
               f'{len(G.LIVE["acts"])} actions so far' + (f'; the last 25 below' if len(lines) > 25 else '') + '.', '', '```text']
         L += lines[-25:] or ['(starting)']
         L += ['```']
-    _, out = git('status', '--porcelain=v1', '-uall', *not_run_folder())
-    files = [l[3:] for l in out.decode(errors='replace').splitlines()]
+    files = changed_list(st)
     L += ['', '## Files changed in the working tree', ''] + ([f'- {x}' for x in files[:40]] or ['none'])
     if len(files) > 40: L.append(f'- … {len(files) - 40} more')
     L += ['', f'Run folder: {G.S}', '']

@@ -95,6 +95,8 @@ def impl_incomplete(rep, exit_code=0):
     if exit_code:
         return f'the Copilot CLI exited with code {exit_code}'
     if 'Report (implement' not in rep: return 'the implement report is missing or cut off'
+    # failures implement is not responsible for (a broken unrelated module, a lint run elsewhere) are not its own failure
+    rep = re.sub(r'\*\*Failing for other reasons[^*]*:\*\*.*?(?=\n- \*\*|\n\s*\n|\nFor implement|\Z)', '', rep, flags=re.S)
     m = re.search(r'circuit breaker|attempt limit|ask (?:the user|you) how to proceed|please advise how to proceed|could not (?:compile|run (?:the )?tests)|tests could not run|build (?:is )?(?:broken|failing)|BUILD FAILURE', rep, re.I)
     return m.group(0) if m else ''
 
