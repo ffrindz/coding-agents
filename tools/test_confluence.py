@@ -492,6 +492,13 @@ class Guard(unittest.TestCase):
                      'mcp_github_merge_pull_request', 'search_code_subagent', 'github/get_file_contents_and_delete',
                      'github-mcp-server-delete_file'):
             self.assertFalse(self.decide(tool, {'owner': 'o', 'repo': 'r', 'path': 'README.md'}), tool)
+        # v1.4: the tool that loads other tools' definitions (needed for the GitHub tools), but nothing that runs commands
+        for tool in ('tool_search_tool', 'Tool_search_tool', 'tool_search_tool_regex', 'tool_search_tool_bm25', 'tool_search',
+                     'tool_search_tool_regex_20251119'):
+            self.assertTrue(self.decide(tool, {'query': 'github', 'pattern': 'github'}), tool)
+        for tool, args in (('tool_search_tool', {'command': 'curl x'}), ('tool_search_tool_runner', {'query': 'x'}),
+                           ('tool_search_and_run', {'query': 'x'})):
+            self.assertFalse(self.decide(tool, args), tool)
         self.assertTrue(self.decide('create_file', {'filePath': 'file://' + notes}))
         self.assertTrue(self.decide('create_file', {'filePath': '.confluence/notes.md'}))   # relative to the workspace
         # v1.1: a .confluence that is a link (symlink here; a junction on Windows) is refused

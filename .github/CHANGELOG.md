@@ -10,9 +10,13 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | implement | v3.19 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | review | v3.39 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | explain | v1.11 | GPT-6 Luna |
-| confluence | v1.3 | GPT-6 Luna; uses the confluence-ctl script v1.3 |
+| confluence | v1.4 | GPT-6 Luna; uses the confluence-ctl script v1.4 |
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
+
+## 2026-12-14
+
+- **confluence v1.4, confluence-ctl v1.4: the GitHub tools load again.** Re-run `tools/install.sh` (or `install.ps1`). When there are too many tools to list up front, Copilot loads the GitHub tools through its tool-search tool (`tool_search_tool`, `tool_search_tool_regex`, ...), which the guard refused as unknown, so the GitHub tools never ran. The guard now allows it: it only loads tool definitions, and every tool it loads is still checked when called. A tool-search call carrying a command, or a longer name such as `tool_search_and_run`, is still refused.
 
 ## 2026-12-13
 

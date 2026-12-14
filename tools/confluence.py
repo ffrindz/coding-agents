@@ -22,7 +22,7 @@ import argparse, concurrent.futures, http.client, datetime, getpass, html, json,
 import urllib.error, urllib.parse, urllib.request
 from html.parser import HTMLParser
 
-VERSION = '1.3'
+VERSION = '1.4'
 SERVICE = 'confluence-ctl'
 
 def ctl_home():
@@ -996,6 +996,10 @@ GUARD = re.compile(r'''^\s*(?:python3?|py)(?:\s+-I)?\s+(?P<script>"[^"]*"|[^\s"'
 READ_ONLY_TOOLS = {'read_bash', 'list_bash', 'get_terminal_output', 'read_powershell', 'list_powershell',
                    'terminal_last_command', 'terminal_selection', 'report_intent', 'think', 'manage_todo_list',
                    'update_todo', 'todo_write'}
+# The tool that finds and loads other tools' definitions when there are too many to list up front (tool_search_tool,
+# tool_search_tool_regex, tool_search_tool_bm25, ...). Without it the GitHub tools are never loaded. It runs nothing:
+# every tool it loads is still checked here when it is called.
+TOOL_SEARCH = re.compile(r'(?:copilot_)?tool_?search(?:_tool)?(?:_(?:regex|bm25))?(?:_\d{8})?', re.I)
 COMMAND_KEYS = ('command', 'cmd', 'commandline', 'script', 'shell')
 # The three read-only GitHub MCP tools, under the names VS Code and the Copilot CLI give them
 # (github/get_file_contents, mcp_github_search_code, github-mcp-server-search_repositories, Github-remote-...).
@@ -1107,6 +1111,8 @@ def guard_decision():
     if cmd_keys: return False, run_msg                 # an unknown tool that runs commands
     if name in READ_TOOLS:
         return True, ''                                # reading and searching local files
+    if TOOL_SEARCH.fullmatch(name):
+        return True, ''                                # loading tool definitions (the GitHub tools among them)
     if GITHUB_READ.fullmatch(name):
         return True, ''                                # reading other teams' repositories on GitHub
     return False, (f'The confluence agent\'s guard does not recognise the tool "{name}", so it is refused. '
