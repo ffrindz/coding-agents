@@ -1,6 +1,6 @@
 # Coding agents for Angular + Java
 
-Six GitHub Copilot custom agents for working on Angular + Java codebases (Maven or Gradle, Spring or plain Java). Each one is a single `.agent.md` file.
+Seven GitHub Copilot custom agents for working on Angular + Java codebases (Maven or Gradle, Spring or plain Java). Each one is a single `.agent.md` file.
 
 | Agent | Use it to | Edits code? | Model |
 |---|---|---|---|
@@ -9,6 +9,7 @@ Six GitHub Copilot custom agents for working on Angular + Java codebases (Maven 
 | **review** | Check the branch against the story's acceptance criteria, one verdict per criterion with code and test evidence. | No (terminal for git and one test run) | GPT-6.1 Sol (falls back to GPT-6 Luna) |
 | **explain** | Answer "how does X work?" in plain language, with cited code and a diagram when useful. | No (read and search, plus read-only GitHub) | GPT-6 Luna |
 | **story** | Run a whole story from the agent window: paste it, reply at each stop, get the final report. It only relays to the `story-ctl` workflow controller, which runs investigate, implement and review (up to 3 rounds) and does all the bookkeeping in code. | No (runs only the controller command) | GPT-6 Luna for the relay; each agent uses its own model |
+| **confluence** | Learn a project from its Confluence (Server / Data Center) pages: answers your questions with cited pages and their dates, checks claims against the code in your workspace, keeps project notes, and suggests next steps. Reaches Confluence only through the `confluence-ctl` script with your personal access token. | No (only its own notes file; read-only to Confluence) | GPT-6 Luna |
 | **spec** | Turn a UI team's requirement into a spec for a systems analyst: functional and non-functional requirements, our API's contract, which downstream endpoints supply each field, and the request and response field mapping. | No (read, search and GitHub only) | Claude Opus 5.5, fallback GPT-6.1 Sol |
 
 ## Prerequisites
@@ -36,10 +37,11 @@ Six GitHub Copilot custom agents for working on Angular + Java codebases (Maven 
 
 **Quickest:** download the repository, then from its root run `sh tools/install.sh` (macOS, Linux) or `powershell -ExecutionPolicy Bypass -File tools\install.ps1` (Windows). It copies the agents to your personal agents folder and the workflow controller to `~/.story-ctl/`, and checks that Python, the Copilot CLI and the `code` command are there. Or by hand:
 
-1. Download the six `.agent.md` files from this repository (or the whole repository as a ZIP).
+1. Download the seven `.agent.md` files from this repository (or the whole repository as a ZIP).
 2. Copy them into the `agents` folder inside your user-level `.copilot` folder, which VS Code and the Copilot CLI both read personal agents from: `~/.copilot/agents` on macOS and Linux, `%USERPROFILE%\.copilot\agents` on Windows. Create the folder if it doesn't exist. Copy only the `.agent.md` files: Copilot tries to load every `.md` file in that folder as an agent.
-3. Restart VS Code (or open a new Copilot chat) and check that the six agents appear in the agent picker.
+3. Restart VS Code (or open a new Copilot chat) and check that the seven agents appear in the agent picker.
 4. For story, also copy `tools/story-ctl.py` and the `tools/storyctl` folder into `~/.story-ctl/` (`%USERPROFILE%\.story-ctl\` on Windows). The install scripts do this.
+5. For confluence, copy `tools/confluence.py` into `~/.confluence-ctl/` (`%USERPROFILE%\.confluence-ctl\` on Windows), then set it up as in [Learning a project from Confluence](#learning-a-project-from-confluence). The install scripts copy it.
 
 **Updating:** download the new `.agent.md` files and replace the old ones. Each report's first line shows the agent version (for example `# Review (review v3.23)`), so you can tell which version produced it; [CHANGELOG.md](CHANGELOG.md) lists what changed.
 
@@ -163,6 +165,38 @@ Ask explain a question in a chat. It does not change anything.
 
 It can also read other teams' code: give the repository as a local path, or name the application by app ID, repository or name and it reads it from GitHub (read-only GitHub tools). Each answer says who can do the thing (roles and guards in the API and UI) and which tables, services and settings it touches. If what you ask about does not exist, it says so and lists the closest matches. When a document disagrees with the code, it answers from the code and names the document.
 
+### Learning a project from Confluence
+
+The confluence agent answers questions about a project from its Confluence pages: "what is this project?", "how does the refund flow work?", "who owns the payments service?", "what do I need to do to get a local build running?". It works with Confluence Server and Data Center (your company's own Confluence address) and a personal access token; no MCP server, and nothing to install besides Python 3.
+
+**Set up once** (in a terminal; on Windows use `py "$env:USERPROFILE\.confluence-ctl\confluence.py"` in place of `python3 ~/.confluence-ctl/confluence.py`):
+1. In Confluence, open your profile picture → Settings → Personal Access Tokens, and create a token. Give it an expiry date. If the menu is missing, your administrator has turned tokens off.
+2. `python3 ~/.confluence-ctl/confluence.py setup --url https://confluence.yourcompany.com` (include the context path if your pages are under one, for example `https://intranet.yourcompany.com/confluence`).
+3. `python3 ~/.confluence-ctl/confluence.py set-token` and paste the token. It is kept in the macOS Keychain or Windows Credential Manager, not in a file. Alternatively set the `CONFLUENCE_TOKEN` environment variable, which is used first when set.
+4. `python3 ~/.confluence-ctl/confluence.py check` should print `OK: connected to ... as <your name>`. If it says the certificate is not trusted, get the company root certificate as a `.pem` file from IT and run setup again with `--ca-bundle <file>`.
+
+**Use it:** open the project's folder in VS Code, choose the confluence agent and ask. The first time, VS Code asks you to approve its `confluence.py` commands; allow them. It saves the pages it reads as Markdown in `.confluence/` in your workspace (that folder ignores itself in git, so it is never committed) and keeps `.confluence/notes.md` with key pages, terms, owners, decisions and open questions, which it reads first next time. Delete the folder whenever you like.
+
+**How it reads a lot of pages quickly:** several searches run at the same time and are merged, ranked by how many of them found each page; up to 25 pages are read at the same time (4 requests at once by default: `setup --url <url> --max-workers 6` to change it, at most 8; a rate-limited request waits and retries). Pages are saved to disk and only a summary comes back to the agent, so reading many pages does not fill its context.
+
+**How it tells related pages from unrelated ones:** every page it reads is scored against your question (`--focus`): which of your words it contains, whether they are in the title, and which sections hold them, so it reads only the sections that matter and skips pages marked "probably unrelated". `related` lists the pages around a good page with the reason for each (linked from it, child page, same parent, shared label, mentions its title). It notes pages that look related but are not in its notes file, so it does not read them again.
+
+**Read-only, in three layers:**
+1. **The script cannot write.** It has one function that talks to Confluence, and that function sends only GET requests to `/rest/api/` paths: there is no code to create, change or delete pages, comments or attachments. A test fails if any other kind of request appears, and every test checks that the fake server saw only GETs.
+2. **The agent can run nothing else.** Its hook allows only the script's `search`, `get`, `related`, `children`, `grep` and `check` commands with plain or double-quoted arguments: no other program (so no `curl`), no pipes, redirects, `;`, `&&`, `$`, `%NAME%`, PowerShell's `--%`, `!`, backticks or single quotes (which `cmd.exe` does not treat as quotes), and not `setup` or `set-token`.
+3. **The agent cannot change the guard.** The hook lets the agent change one file, `.confluence/notes.md` in the workspace, so it cannot edit the script, its own instructions or your code. It refuses any tool it does not recognise as a local read or search (a new tool in a later VS Code is refused until it is added to the list), and any call it cannot check. The script itself writes only inside the workspace's `.confluence` folder and refuses that folder if it is a link elsewhere.
+
+**The hook must be on.** VS Code can turn agent hooks off (a setting, or an organisation policy). Without the hook, layers 2 and 3 are gone and the agent has an ordinary terminal; layer 1 still holds, and VS Code still asks before each terminal command unless you have auto-approved it. So auto-approve only the exact `confluence.py` commands, never all commands, and check after a VS Code update that a command such as `curl` is refused with the confluence agent's message.
+
+Your Confluence token itself is not read-only: Data Center tokens carry all of your account's permissions. The three layers above are what keep the agent read-only. Keep the token in the keychain (`set-token`) rather than the `CONFLUENCE_TOKEN` variable, which every program in that terminal can read. For a guarantee on the server side, ask your Confluence administrators for a read-only account and create the token on it.
+
+**Also:**
+- **Sees what you see.** It uses your token, so it reads only pages your account can open. The token is never printed, never written to the workspace, and never sent to another site (a redirect to another host, such as a single sign-on page, is refused).
+- **Text only.** Headings, lists, tables, code blocks, panels, links, labels and Jira keys are kept. Images, diagrams (draw.io, Gliffy) and attachments are not: the agent tells you which page to open.
+- **Pages can be wrong or old.** Each answer gives every page's last-updated date, flags pages over a year old and pages that disagree, and checks claims against the code in your workspace when it can.
+
+`python3 tools/test_confluence.py` runs the script's own tests offline against a fake Confluence (no server, no token).
+
 ## Models
 
 Chosen by measured quality first, then credits and time per correct result (headless Copilot CLI runs on public sample apps, November 2026):
@@ -182,6 +216,7 @@ Chosen by measured quality first, then credits and time per correct result (head
 - **Circular dependencies in spec:** spec finds a way into calls that need each other's values when one exists (a lookup by a value we hold), but may not say when there is no way in: it can mark one row "Missing" and the other "Blocked on" the first. Check "Blocked on" rows that point at each other. Rules that made spec look for loops fixed this but made it add calls that create loops where none exist (spec v1.30–v1.31, not adopted).
 - **Code quality:** prompt rules did not make review find duplication or null-handling bugs. Use build tools (Checkstyle, PMD, SpotBugs, ESLint, ArchUnit): implement runs the full build and review will not approve without it, so build rules are enforced automatically.
 - **story retypes reports:** the orchestrator passes each report on by rewriting it, so 1 or 2 lines per story can differ by a word or a character from what the subagent wrote. The acceptance criteria reached review verbatim in every test. If a line in a handoff or review looks wrong, check the file it cites.
+- **confluence is untested on a real Confluence:** the script is tested against a fake Data Center server (search, page, children, the page format, errors, the command guard), and the Keychain storage on macOS. Windows Credential Manager storage and a real server are not tested yet; if `set-token` fails on Windows, use the `CONFLUENCE_TOKEN` environment variable. Short links (`/x/...`) are not supported: use the page's full address or its id.
 - **Prompt rules are not guarantees:** a rule such as "never run git checkout" was followed 1 time in 4. Block commands with tool settings (for example terminal auto-approve deny lists in VS Code) instead.
 
 ## Changing the controller

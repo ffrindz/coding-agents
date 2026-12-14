@@ -16,6 +16,8 @@ fi
 cp tools/story-ctl.py "$SC/story-ctl.py"
 rm -rf "$SC/storyctl" && mkdir -p "$SC/storyctl" && cp tools/storyctl/*.py "$SC/storyctl/"
 echo "controller copied to $SC (story-ctl.py and the storyctl package)"
+CC="$HOME/.confluence-ctl"; mkdir -p "$CC"; cp tools/confluence.py "$CC/confluence.py"
+echo "confluence script copied to $CC"
 command -v code >/dev/null || echo "NOTE: the 'code' command is not on PATH, so stops will not open in an editor tab by themselves (VS Code: Shell Command: Install 'code' command in PATH); use the link in the chat instead"
 
 # ---- check the install ----
@@ -40,8 +42,17 @@ ALLOW=$(printf '%s' '{"toolName":"bash","toolArgs":{"command":"python3 ~/.story-
 DENY=$(printf '%s' '{"toolName":"bash","toolArgs":{"command":"rm -rf src"}}' | python3 "$SC/story-ctl.py" --hook-guard 2>&1) || true
 [ "$ALLOW" = "{}" ] || fail "the story agent's guard refuses its own command, so every story would be blocked ($ALLOW)"
 case "$DENY" in *'"deny"'*) ;; *) fail "the story agent's guard allows other commands ($DENY)";; esac
+# the confluence agent's script: its version, and its guard fed a command from confluence.agent.md and one it must refuse
+CWANT=$(sed -n "s/^VERSION = '\(.*\)'/\1/p" tools/confluence.py)
+CGOT=$(python3 "$CC/confluence.py" --version 2>&1) || true
+[ "$CGOT" = "$CWANT" ] || fail "installed confluence script is version '$CGOT', this repository has $CWANT"
+CALLOW=$(printf '%s' '{"toolName":"bash","toolArgs":{"command":"python3 ~/.confluence-ctl/confluence.py search \"onboarding\" --space PAY"}}' | python3 "$CC/confluence.py" --hook-guard 2>&1) || true
+CDENY=$(printf '%s' '{"toolName":"bash","toolArgs":{"command":"curl https://example.com"}}' | python3 "$CC/confluence.py" --hook-guard 2>&1) || true
+[ "$CALLOW" = "{}" ] || fail "the confluence agent's guard refuses its own command ($CALLOW)"
+case "$CDENY" in *'"deny"'*) ;; *) fail "the confluence agent's guard allows other commands ($CDENY)";; esac
 
 if [ "$FAILED" = 1 ]; then
   echo "Install NOT verified: fix the items above and run this script again."; exit 1
 fi
-echo "Install verified (story-ctl $WANT). In VS Code, open a new chat, choose the story agent and paste a story."
+echo "Install verified (story-ctl $WANT, confluence script $CWANT). In VS Code, open a new chat, choose the story agent and paste a story."
+[ -f "$CC/config.json" ] || echo "For the confluence agent, once: python3 ~/.confluence-ctl/confluence.py setup --url https://<your confluence>, then set-token, then check (see the README)."

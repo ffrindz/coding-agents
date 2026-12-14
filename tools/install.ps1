@@ -23,6 +23,10 @@ if (Test-Path $pk) { Remove-Item -Recurse -Force $pk }
 New-Item -ItemType Directory -Force -Path $pk | Out-Null
 Copy-Item -Path 'tools\storyctl\*.py' -Destination $pk -Force
 Write-Host "controller copied to $sc (story-ctl.py and the storyctl package)"
+$cc = Join-Path $env:USERPROFILE '.confluence-ctl'
+New-Item -ItemType Directory -Force -Path $cc | Out-Null
+Copy-Item -Path 'tools\confluence.py' -Destination (Join-Path $cc 'confluence.py') -Force
+Write-Host "confluence script copied to $cc"
 if (-not (Get-Command code -ErrorAction SilentlyContinue)) { Write-Host "NOTE: 'code' is not on PATH, so stops will not open in an editor tab by themselves; use the link in the chat instead." }
 
 # ---- check the install ----
@@ -64,10 +68,22 @@ $allow = (($okCmd | & py $script --hook-guard 2>&1) | Out-String).Trim()
 $deny = (($badCmd | & py $script --hook-guard 2>&1) | Out-String).Trim()
 if ($allow -ne '{}') { $failed += "the story agent's guard refuses its own command, so every story would be blocked ($allow)" }
 if ($deny -notmatch '"deny"') { $failed += "the story agent's guard allows other commands ($deny)" }
+# the confluence agent's script: its version, and its guard fed a command from confluence.agent.md and one it must refuse
+$cscript = Join-Path $cc 'confluence.py'
+$cwant = ((Select-String -Path 'tools\confluence.py' -Pattern "^VERSION = '(.*)'").Matches[0].Groups[1].Value)
+$cgot = ((& py $cscript --version 2>&1) | Out-String).Trim()
+if ($LASTEXITCODE -ne 0 -or $cgot -ne $cwant) { $failed += "installed confluence script is version '$cgot', this repository has $cwant" }
+$cOk = @{ toolName = 'powershell'; toolArgs = @{ command = 'py "$env:USERPROFILE\.confluence-ctl\confluence.py" search "onboarding" --space PAY' } } | ConvertTo-Json -Compress
+$cBad = @{ toolName = 'powershell'; toolArgs = @{ command = 'Invoke-WebRequest https://example.com' } } | ConvertTo-Json -Compress
+$callow = (($cOk | & py $cscript --hook-guard 2>&1) | Out-String).Trim()
+$cdeny = (($cBad | & py $cscript --hook-guard 2>&1) | Out-String).Trim()
+if ($callow -ne '{}') { $failed += "the confluence agent's guard refuses its own command ($callow)" }
+if ($cdeny -notmatch '"deny"') { $failed += "the confluence agent's guard allows other commands ($cdeny)" }
 
 if ($failed.Count -gt 0) {
     foreach ($m in $failed) { Write-Host "FAILED: $m" }
     Write-Host "Install NOT verified: fix the items above and run this script again."
     exit 1
 }
-Write-Host "Install verified (story-ctl $want). In VS Code, open a new chat, choose the story agent and paste a story."
+Write-Host "Install verified (story-ctl $want, confluence script $cwant). In VS Code, open a new chat, choose the story agent and paste a story."
+if (-not (Test-Path (Join-Path $cc 'config.json'))) { Write-Host "For the confluence agent, once: py `"$cscript`" setup --url https://<your confluence>, then set-token, then check (see the README)." }
