@@ -12,7 +12,9 @@ agent reads only the parts it needs. Several pages or searches are fetched at th
   get <page> [<page> ...] [--focus "topic"]   saves pages; with --focus, scores each page and its best sections
   related <page> [--focus "topic"]   pages around a page: linked, children, siblings, shared labels, mentions
   children <page> [--depth 2]        the page tree below a page
+  refresh                            updates saved pages that changed; deletes ones you can no longer open
   grep <regex>                       searches the saved pages
+  clear [--notes]                    deletes the saved pages (for you; the agent cannot run it)
 A page is a page id or a page URL. The token is read from CONFLUENCE_TOKEN when set, else from the keychain; it is
 never printed or written to a file.
 """
@@ -20,7 +22,7 @@ import argparse, concurrent.futures, http.client, datetime, getpass, html, json,
 import urllib.error, urllib.parse, urllib.request
 from html.parser import HTMLParser
 
-VERSION = '1.0'
+VERSION = '1.1'
 SERVICE = 'confluence-ctl'
 
 def ctl_home():
@@ -125,7 +127,8 @@ def get_token(cfg):
 # Read-only by construction: this is the only function that talks to Confluence, and it can only send GET.
 
 class ApiError(Exception):
-    pass
+    def __init__(self, msg, code=None):
+        super().__init__(msg); self.code = code
 
 class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
     """Follow a redirect only within the same host and scheme, so the token is never sent anywhere else."""
@@ -134,6 +137,9 @@ class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
         if (a.scheme, a.netloc) != (b.scheme, b.netloc):
             raise urllib.error.HTTPError(req.full_url, code, f'redirected to another site ({b.netloc}): probably a '
                                          'single sign-on page, so the token was not accepted', headers, fp)
+        if '/rest/api/' not in b.path:
+            raise urllib.error.HTTPError(req.full_url, code, f'redirected away from the REST API (to {b.path}): '
+                                         'probably a login page, so the token was not accepted', headers, fp)
         return super().redirect_request(req, fp, code, msg, headers, newurl)
 
 _TOKEN, _TOKEN_LOCK = {}, threading.Lock()
@@ -166,7 +172,7 @@ def api(cfg, path, params=None):
                    403: 'your account has no access to this (or personal access tokens are turned off for it)',
                    404: 'not found, or your account cannot see it',
                    429: 'Confluence is rate-limiting requests; wait a minute, or lower max_workers in config.json'}
-            raise ApiError(f'Confluence answered {e.code} for {path}: {why.get(e.code, e.reason)}')
+            raise ApiError(f'Confluence answered {e.code} for {path}: {why.get(e.code, e.reason)}', e.code)
         except urllib.error.URLError as e:
             if isinstance(e.reason, ssl.SSLCertVerificationError):
                 raise ApiError('the Confluence certificate is not trusted by this Python. Ask IT for the company root '
@@ -335,20 +341,37 @@ class Markdown:
         return '\n\n' + '\n'.join(out) + '\n\n'
 
     def table(self, n, ctx):
-        rows = []
+        """A Markdown table. A cell merged across columns fills each of them with "" after the first; a cell merged
+        across rows (rowspan) is repeated in each of those rows, so every row reads correctly on its own and later
+        cells stay under the right heading."""
+        trs = []
         def walk(x):
-            for k in x.all('thead', 'tbody', 'tfoot', 'tr', 'colgroup'):
-                if k.tag == 'tr':
-                    cells = []
-                    for c in k.all('th', 'td'):
-                        s = self.restore(tidy(self.kids(c, ctx))).replace('|', '\\|')
-                        s = re.sub(r'\n+', '<br>', s).strip()
-                        span = int(c.attrs.get('colspan') or 1) if str(c.attrs.get('colspan') or '1').isdigit() else 1
-                        cells += [s] + [''] * (span - 1)
-                    rows.append(cells)
-                elif k.tag != 'colgroup':
-                    walk(k)
+            for k in x.all('thead', 'tbody', 'tfoot', 'tr'):
+                if k.tag == 'tr': trs.append(k)
+                else: walk(k)
         walk(n)
+        num = lambda v: int(v) if str(v or '').isdigit() and int(v) > 0 else 1
+        rows, carry = [], {}            # carry: column -> [rows still to fill, text]
+        for tr in trs:
+            row, col = [], 0
+            cells = list(tr.all('th', 'td'))
+            while cells or any(c >= col for c in carry):
+                if col in carry:
+                    left, text = carry[col]
+                    row.append(text)
+                    if left <= 1: del carry[col]
+                    else: carry[col][0] = left - 1
+                    col += 1; continue
+                if not cells: break
+                c = cells.pop(0)
+                s = self.restore(tidy(self.kids(c, ctx))).replace('|', '\\|')
+                s = re.sub(r'\n+', '<br>', s).strip()
+                cs, rs = min(num(c.attrs.get('colspan')), 50), min(num(c.attrs.get('rowspan')), 500)
+                for j in range(cs):
+                    row.append(s if j == 0 else '')
+                    if rs > 1: carry[col + j] = [rs - 1, s if j == 0 else '']
+                col += cs
+            rows.append(row)
         if not rows: return ''
         w = max(len(r) for r in rows) or 1
         rows = [r + [''] * (w - len(r)) for r in rows]
@@ -470,7 +493,7 @@ def cache_dir():
     committed to a repository) is refused, so saved pages never land outside the workspace."""
     d = cache_root()
     for x in (d, os.path.join(d, 'pages')):
-        if os.path.islink(x) or (hasattr(os.path, 'isjunction') and os.path.isjunction(x)):
+        if os.path.islink(x) or not not_redirected(x):
             raise ApiError(f'{x} is a link to another folder; delete it and run the command again')
     os.makedirs(os.path.join(d, 'pages'), exist_ok=True)
     gi = os.path.join(d, '.gitignore')
@@ -586,14 +609,37 @@ def save_page(cfg, d, cd):
              'labels': labels, 'file': rel, 'saved': datetime.date.today().isoformat()}
     return text, links, entry, md, entry_offset
 
-def update_index(cd, entries):
+SERVER = '_server'
+
+def load_index(cd, cfg=None):
+    """{page id: entry} of the saved pages. With cfg, refuses pages saved from another Confluence (the same page id
+    there is a different page)."""
     p = os.path.join(cd, 'index.json')
     idx = read_json(p) if os.path.exists(p) else {}
-    idx.update(entries)
-    write_file(p, json.dumps(idx, indent=1, ensure_ascii=False))
+    server = idx.pop(SERVER, None)
+    if cfg and server and server != cfg['url']:
+        raise ApiError(f'the pages saved in {cd} come from {server}, not {cfg["url"]}. Ask the user to run: '
+                       'confluence.py clear')
+    return idx
+
+def save_index(cd, idx, cfg):
+    write_file(os.path.join(cd, 'index.json'), json.dumps({SERVER: cfg['url'], **idx}, indent=1, ensure_ascii=False))
     rows = sorted(idx.items(), key=lambda kv: (kv[1].get('space') or '', kv[1].get('title') or ''))
-    write_file(os.path.join(cd, 'index.md'), '# Saved Confluence pages\n\n| Page | Space | Last updated | File |\n|---|---|---|---|\n'
-               + ''.join(f'| [{e["title"]}]({e["url"]}) | {e["space"]} | {e["updated"]} | {e["file"]} |\n' for _, e in rows))
+    write_file(os.path.join(cd, 'index.md'), f'# Saved Confluence pages\n\nFrom {cfg["url"]}. Run `refresh` to update '
+               'changed pages and drop ones you can no longer open.\n\n| Page | Space | Version | Last updated | File |\n|---|---|---|---|---|\n'
+               + ''.join(f'| [{e["title"]}]({e["url"]}) | {e["space"]} | {e.get("version")} | {e["updated"]} | {e["file"]} |\n'
+                         for _, e in rows))
+
+def update_index(cd, entries, cfg):
+    idx = load_index(cd, cfg)
+    idx.update(entries)
+    save_index(cd, idx, cfg)
+
+def remove_saved(cd, idx, pid):
+    e = idx.pop(pid, None)
+    if e:
+        try: os.remove(os.path.join(cd, e['file']))
+        except OSError: pass
 
 MAX_GET = 25
 
@@ -601,6 +647,7 @@ def cmd_get(cfg, a):
     targets = list(dict.fromkeys(a.targets))
     if len(targets) > MAX_GET: raise ApiError(f'at most {MAX_GET} pages per get; you gave {len(targets)}')
     cd = cache_dir()
+    load_index(cd, cfg)                         # refuse pages saved from another Confluence before reading anything
     focus = terms(a.focus)
     results = pmap(cfg, lambda t: fetch_page(cfg, t), targets)
     saved, failed, entries = [], [], {}
@@ -609,7 +656,7 @@ def cmd_get(cfg, a):
         text, links, entry, body, off = save_page(cfg, d, cd)
         entries[str(d.get('id'))] = entry
         saved.append((d, text, links, entry, relevance(d.get('title'), body, focus, off)))
-    if entries: update_index(cd, entries)
+    if entries: update_index(cd, entries, cfg)
     if focus: saved.sort(key=lambda x: -x[4][0])
     print(f'saved {len(saved)} of {len(targets)} page{"s" * (len(targets) != 1)} in {os.path.join(cd, "pages")}'
           + (f'; relevance to: {" ".join("|".join(g) for g in focus)}' if focus else ''))
@@ -667,14 +714,19 @@ def cmd_search(cfg, a):
         r = merged[k]['r']; tl = (r.get('title') or '').lower()
         return (-round(merged[k]['fused'], 6), -sum(1 for g in words if _count(tl, g)), -int(updated(r)[0].replace('-', '') or 0))
     keys = sorted(order, key=rank) if len(queries) > 1 else order
+    try: saved = load_index(cache_root(), cfg) if os.path.isdir(cache_root()) else {}
+    except ApiError: saved = {}
     n = len(queries)
     label = a.cql if a.cql else (queries[0] if n == 1 else f'{n} searches')
     print(f'{len(keys)} page{"s" * (len(keys) != 1)} for {label}' + (f' (space {a.space})' if a.space and not a.cql else ''))
     for k in keys:
-        r = merged[k]['r']; when, by, _ = updated(r)
+        r = merged[k]['r']; when, by, ver = updated(r)
         hit = f'  [found by {len(merged[k]["hits"])} of {n}]' if n > 1 else ''
+        mine = saved.get(k)
+        note = '' if not mine else ('  [saved copy is current]' if mine.get('version') == ver else
+                                    f'  [saved copy is v{mine.get("version")}, Confluence has v{ver}: get it again]')
         print(f'{k}  [{(r.get("space") or {}).get("key", "")}] {r.get("title")} — updated {when}'
-              f'{" by " + by if by else ""} — {web_url(cfg, r)}{hit}')
+              f'{" by " + by if by else ""} — {web_url(cfg, r)}{hit}{note}')
     for m in more: print(m)
     for q, why in failed: print(f'FAILED search {q!r}: {why}')
     if failed and not merged: sys.exit(1)
@@ -763,6 +815,57 @@ def cmd_related(cfg, a):
         print(f'{ident}  [{c["space"]}] {c["title"]}{" — updated " + c["updated"] if c["updated"] else ""} — '
               f'{"; ".join(c["why"])} — {c["url"]}')
 
+def cmd_refresh(cfg, a):
+    """Check every saved page's version in a few requests, download the changed ones, and delete saved copies of
+    pages that are gone or that this account can no longer open (each confirmed one by one first)."""
+    cd = cache_dir()
+    idx = load_index(cd, cfg)
+    if not idx: print('no saved pages to refresh'); return
+    ids = list(idx)
+    batches = [ids[i:i + 50] for i in range(0, len(ids), 50)]
+    def versions(batch):
+        data = api(cfg, '/rest/api/content/search', {'cql': f'id in ({",".join(batch)})', 'limit': 50, 'expand': 'version'})
+        return {str(r.get('id')): (r.get('version') or {}).get('number') for r in data.get('results') or []}
+    now, unchecked = {}, []
+    for batch, res in pmap(cfg, versions, batches):
+        if isinstance(res, ApiError): unchecked += batch
+        else: now.update(res)
+    checked = [i for i in ids if i not in unchecked]
+    # not found by search: ask for each page directly, since the search index can lag behind
+    missing = [i for i in checked if i not in now]
+    removed = []
+    for pid, res in pmap(cfg, lambda i: api(cfg, f'/rest/api/content/{i}', {'expand': 'version'}), missing):
+        if isinstance(res, ApiError):
+            if res.code in (403, 404): removed.append(pid)
+            else: unchecked.append(pid)
+        else: now[pid] = (res.get('version') or {}).get('number')
+    changed = [i for i in checked if i in now and now[i] != idx[i].get('version')]
+    updated_ok, failed = [], []
+    for pid, d in pmap(cfg, lambda i: fetch_page(cfg, i), changed):
+        if isinstance(d, ApiError): failed.append((pid, str(d))); continue
+        _, _, entry, _, _ = save_page(cfg, d, cd)
+        idx[pid] = entry; updated_ok.append(pid)
+    for pid in removed: remove_saved(cd, idx, pid)
+    save_index(cd, idx, cfg)
+    print(f'checked {len(ids) - len(unchecked)} of {len(ids)} saved pages: {len(ids) - len(unchecked) - len(updated_ok) - len(removed) - len(failed)} '
+          f'current, {len(updated_ok)} updated, {len(removed)} removed')
+    for pid in updated_ok: print(f'updated  {pid}  {idx[pid]["title"]} (now v{idx[pid]["version"]}, {idx[pid]["updated"]})')
+    for pid in removed: print(f'removed  {pid}: no longer exists or you can no longer open it; its saved copy is deleted')
+    for pid, why in failed: print(f'FAILED   {pid}: {why}')
+    if unchecked: print(f'could not check {len(unchecked)} pages ({", ".join(unchecked[:10])}): run refresh again later')
+
+def cmd_clear(a):
+    """Delete the saved pages (and with --notes, the notes): for the user, not the agent."""
+    cd = cache_root()
+    if not os.path.isdir(cd): print(f'nothing to clear in {cd}'); return
+    n = 0
+    pd = os.path.join(cd, 'pages')
+    if os.path.isdir(pd) and not os.path.islink(pd):
+        for f in os.listdir(pd): os.remove(os.path.join(pd, f)); n += 1
+    for f in ('index.json', 'index.md') + (('notes.md',) if a.notes else ()):
+        if os.path.exists(os.path.join(cd, f)): os.remove(os.path.join(cd, f))
+    print(f'deleted {n} saved pages and the index{" and the notes" if a.notes else " (notes.md kept; --notes deletes it too)"} in {cd}')
+
 def cmd_grep(a):
     cd = cache_root()
     try: rx = re.compile(a.pattern, re.I)
@@ -817,7 +920,7 @@ def cmd_set_token():
 # changes to one file, .confluence/notes.md in the workspace; and tools that only read or search local files.
 # Everything else is refused, including tools it does not recognise, and any call it cannot check.
 
-READ_CMDS = ('search', 'get', 'children', 'related', 'grep', 'check')
+READ_CMDS = ('search', 'get', 'children', 'related', 'refresh', 'grep', 'check')
 # Arguments are safe under bash, zsh, PowerShell and cmd.exe alike: no $ ` ! % (variable expansion, PowerShell's
 # --% stop-parsing token), no ' quoting (cmd.exe does not treat ' as a quote), and no \ just before a closing ".
 # A % is allowed only as URL encoding (%3A), never as the start of %NAME%.
@@ -828,12 +931,16 @@ READ_ONLY_TOOLS = {'read_bash', 'list_bash', 'get_terminal_output', 'read_powers
                    'terminal_last_command', 'terminal_selection', 'report_intent', 'think', 'manage_todo_list',
                    'update_todo', 'todo_write'}
 COMMAND_KEYS = ('command', 'cmd', 'commandline', 'script', 'shell')
-NEVER_WORDS = ('task', 'command', 'extension', 'fetch', 'web', 'http', 'browser', 'github', 'mcp', 'install', 'terminal',
-               'bash', 'powershell', 'shell', 'exec', 'run', 'send', 'agent', 'notebook', 'kill', 'stop', 'url', 'ssh')
 CHANGE_WORDS = ('edit', 'create', 'replace', 'patch', 'write', 'insert', 'delete', 'remove', 'rename', 'move', 'apply',
                 'str_', 'append', 'update', 'save', 'put_', 'post', 'upload', 'copy', 'mkdir', 'touch', 'set_')
-READ_WORDS = ('read', 'view', 'search', 'grep', 'glob', 'find', 'list', 'get', 'semantic', 'codebase', 'usages',
-              'problems', 'changes', 'errors', 'open', 'file')
+# Tools that only read or search local files, by exact name (VS Code and the Copilot CLI). Any other tool is refused,
+# so a new tool in a later version stays blocked until it is added here.
+READ_TOOLS = {'read_file', 'file_search', 'grep_search', 'semantic_search', 'list_dir', 'list_code_usages', 'get_errors',
+              'get_changed_files', 'get_search_view_results', 'search_workspace_symbols', 'test_search',
+              'readFile', 'findFiles', 'findTextInFiles', 'listDirectory', 'codebase', 'searchCodebase', 'usages',
+              'problems', 'changes', 'copilot_readFile', 'copilot_findFiles', 'copilot_findTextInFiles',
+              'copilot_listDirectory', 'copilot_searchCodebase', 'copilot_listCodeUsages', 'copilot_getErrors',
+              'copilot_getChangedFiles', 'view', 'grep', 'glob'}
 PATH_KEYS = ('filepath', 'path', 'file', 'uri', 'target', 'dirpath', 'newpath', 'oldpath', 'files', 'paths', 'filepaths',
              'destination', 'source', 'dest')
 
@@ -875,11 +982,18 @@ def tool_paths(args):
     walk(args)
     return [p.strip() for p in out if p.strip()]
 
+def not_redirected(folder):
+    """True when folder is where its path says (no symlink or Windows junction on the way): a missing folder counts,
+    since it will be created in place."""
+    if not os.path.exists(folder): return True
+    return _norm(folder) == os.path.normcase(os.path.abspath(os.path.join(_norm(os.path.dirname(os.path.abspath(folder))),
+                                                                         os.path.basename(folder))))
+
 def is_notes_file(p, workspace):
     """True only for <workspace>/.confluence/notes.md, the one file the agent may change (not a link to elsewhere)."""
     full = p if os.path.isabs(os.path.expanduser(p)) else os.path.join(workspace, p)
     want = os.path.join(workspace, '.confluence', 'notes.md')
-    return _norm(full) == _norm(want) and not os.path.islink(want) and not os.path.islink(os.path.dirname(want))
+    return _norm(full) == _norm(want) and not_redirected(os.path.dirname(want)) and not os.path.islink(want)
 
 def hook_guard():
     try:
@@ -902,7 +1016,7 @@ def guard_decision():
     workspace = d.get('cwd') if isinstance(d.get('cwd'), str) and d.get('cwd') else os.getcwd()
     low = name.lower()
     cmd_keys = [k for k in args if k.lower() in COMMAND_KEYS and isinstance(args[k], str)]
-    run_msg = ('The confluence agent may only run the confluence.py search, get, related, children, grep and check '
+    run_msg = ('The confluence agent may only run the confluence.py search, get, related, children, refresh, grep and check '
                'commands, with arguments in double quotes or plain words (no $, %, !, backticks or single quotes).')
     if name in READ_ONLY_TOOLS:
         return True, ''
@@ -914,12 +1028,10 @@ def guard_decision():
         paths = tool_paths(args)
         return (bool(paths) and all(is_notes_file(p, workspace) for p in paths),
                 'The confluence agent may only change .confluence/notes.md in this workspace.')
-    if any(w in low for w in NEVER_WORDS):
-        return False, run_msg
-    if any(w in low for w in READ_WORDS):
+    if name in READ_TOOLS:
         return True, ''                                # reading and searching local files
     return False, (f'The confluence agent\'s guard does not recognise the tool "{name}", so it is refused. '
-                   'If it only reads, add it to READ_ONLY_TOOLS in confluence.py.')
+                   'If it only reads local files, add its exact name to READ_TOOLS in confluence.py.')
 
 # ---------------- main ----------------
 
@@ -946,6 +1058,9 @@ def main(argv=None):
     s.add_argument('--depth', type=int, default=1)
     s = sub.add_parser('related', help='pages around a page: linked, children, siblings, shared labels, mentions')
     s.add_argument('target'); s.add_argument('--focus', default=''); s.add_argument('--limit', type=int, default=25)
+    sub.add_parser('refresh', help='update saved pages that changed and delete ones you can no longer open')
+    s = sub.add_parser('clear', help='delete the saved pages (for you, not the agent)')
+    s.add_argument('--notes', action='store_true', help='delete notes.md too')
     s = sub.add_parser('grep', help='search the saved pages'); s.add_argument('pattern')
     s.add_argument('--max', type=int, default=60)
     a = ap.parse_args(argv)
@@ -953,10 +1068,12 @@ def main(argv=None):
         if a.cmd == 'setup': return cmd_setup(a)
         if a.cmd == 'set-token': return cmd_set_token()
         if a.cmd == 'grep': return cmd_grep(a)
+        if a.cmd == 'clear': return cmd_clear(a)
         cfg = load_config()
         _token(cfg)                                # once, before any parallel request
         {'check': lambda: cmd_check(cfg), 'search': lambda: cmd_search(cfg, a), 'get': lambda: cmd_get(cfg, a),
-         'children': lambda: cmd_children(cfg, a), 'related': lambda: cmd_related(cfg, a)}[a.cmd]()
+         'children': lambda: cmd_children(cfg, a), 'related': lambda: cmd_related(cfg, a),
+         'refresh': lambda: cmd_refresh(cfg, a)}[a.cmd]()
     except ApiError as e:
         die(str(e))
 

@@ -45,7 +45,7 @@ PAGES = {
 CHILDREN = {'123': ['9'], '100': ['123', '200'], '9': ['10'], '10': []}
 
 class Fake(BaseHTTPRequestHandler):
-    seen, delay, fail_429 = [], 0.0, 0
+    seen, delay, fail_429, hidden = [], 0.0, 0, set()
     lock = threading.Lock()
     def log_message(self, *a): pass
     def send(self, code, obj, ctype='application/json', headers=()):
@@ -68,6 +68,9 @@ class Fake(BaseHTTPRequestHandler):
         if u.path == '/rest/api/user/current': return self.send(200, {'type': 'known', 'username': 'u1', 'displayName': 'Test User'})
         if u.path == '/rest/api/content/search':
             cql = q['cql'][0].lower()
+            if cql.startswith('id in ('):
+                ids = [i for i in cql[7:-1].split(',') if i in PAGES and i not in Fake.hidden]
+                return self.send(200, {'results': [dict(PAGES[i], body=None) for i in ids]})
             if 'label in' in cql: ids = ['456', '123']
             elif 'refund' in cql: ids = ['456', '123']
             elif 'payments service' in cql: ids = ['200']
@@ -84,6 +87,8 @@ class Fake(BaseHTTPRequestHandler):
         if u.path == '/rest/api/content': return self.send(200, {'results': []})
         if u.path == '/rest/api/content/sso':
             self.send_response(302); self.send_header('Location', 'https://login.example.com/sso'); self.end_headers(); return
+        if u.path == '/rest/api/content/login':
+            self.send_response(302); self.send_header('Location', '/login.action'); self.end_headers(); return
         if u.path == '/rest/api/content/html': return self.send(200, '<html>login</html>', 'text/html')
         self.send(404, {'message': 'not found'})
 
@@ -107,9 +112,11 @@ class Base(unittest.TestCase):
         os.environ['CONFLUENCE_CTL_HOME'] = os.path.join(self.tmp, 'home')
         os.environ['CONFLUENCE_TOKEN'] = TOKEN
         for k in ('CONFLUENCE_URL', 'CONFLUENCE_CACHE'): os.environ.pop(k, None)
-        os.chdir(self.tmp); Fake.seen.clear(); Fake.delay = 0.0; Fake.fail_429 = 0; cf._TOKEN.clear()
+        os.chdir(self.tmp); Fake.seen.clear(); Fake.delay = 0.0; Fake.fail_429 = 0; Fake.hidden = set(); cf._TOKEN.clear()
+        self.pages = json.loads(json.dumps(PAGES))
         self.assertEqual(run('setup', '--url', self.base)[0], 0)
     def tearDown(self):
+        PAGES.clear(); PAGES.update(self.pages)
         os.chdir(self.cwd); os.environ.clear(); os.environ.update(self.old); shutil.rmtree(self.tmp)
         # read-only: every request any test made was a GET
         self.assertEqual({s[0] for s in Fake.seen} - {'GET'}, set())
@@ -163,7 +170,7 @@ class Server(Base):
         self.assertIn('123-payments-service-overview.md:', out)
         code, out = run('get', f'{self.base}/display/PAY/Refund+rules')
         self.assertEqual(code, 0, out); self.assertIn('456-refund-rules.md', out)
-        with open(os.path.join(self.tmp, '.confluence', 'index.json')) as g: self.assertEqual(set(json.load(g)), {'123', '456'})
+        with open(os.path.join(self.tmp, '.confluence', 'index.json')) as g: self.assertEqual(set(json.load(g)), {'_server', '123', '456'})
 
     def test_get_reads_several_pages_at_the_same_time_and_ranks_them_by_focus(self):
         Fake.delay = 0.4
@@ -239,6 +246,45 @@ class Server(Base):
         lines = [l for l in out.splitlines() if re.match(r'\d+  \[', l)]
         self.assertTrue(lines[0].startswith('456 '), out)
 
+    def test_v11_refresh_updates_changed_pages_and_drops_ones_you_cannot_open(self):
+        run('get', '123', '456', '200')
+        PAGES['456'] = dict(PAGES['456'], version={'number': 8, 'when': '2026-12-01T10:00:00.000Z', 'by': {'displayName': 'B'}},
+                            body={'storage': {'value': '<p>Refunds now need two approvals.</p>'}})
+        del PAGES['200']                        # deleted, or access revoked
+        Fake.hidden = {'123'}                   # missing from the search index, but still there
+        code, out = run('search', 'refund')
+        self.assertIn('[saved copy is v7, Confluence has v8: get it again]', out)
+        code, out = run('refresh')
+        self.assertEqual(code, 0, out)
+        self.assertIn('checked 3 of 3 saved pages: 1 current, 1 updated, 1 removed', out)
+        self.assertIn('updated  456  Refund rules (now v8, 2026-12-01)', out)
+        self.assertIn('removed  200', out)
+        pages = os.listdir(os.path.join(self.tmp, '.confluence', 'pages'))
+        self.assertEqual(sorted(pages), ['123-payments-service-overview.md', '456-refund-rules.md'])
+        self.assertIn('two approvals', open(os.path.join(self.tmp, '.confluence', 'pages', '456-refund-rules.md')).read())
+        with open(os.path.join(self.tmp, '.confluence', 'index.json')) as g: self.assertEqual(json.load(g)['456']['version'], 8)
+        code, out = run('search', 'refund')
+        self.assertIn('[saved copy is current]', out)
+
+    def test_v11_pages_saved_from_another_confluence_are_refused_and_clear_deletes(self):
+        run('get', '123')
+        idx = os.path.join(self.tmp, '.confluence', 'index.json')
+        with open(idx) as g: d = json.load(g)
+        d['_server'] = 'https://other.example.com'
+        with open(idx, 'w') as g: json.dump(d, g)
+        code, out = run('get', '456')
+        self.assertEqual(code, 1); self.assertIn('come from https://other.example.com', out)
+        with open(os.path.join(self.tmp, '.confluence', 'notes.md'), 'w') as g: g.write('notes')
+        code, out = run('clear')
+        self.assertIn('deleted 1 saved pages', out)
+        self.assertEqual(sorted(os.listdir(os.path.join(self.tmp, '.confluence'))), ['.gitignore', 'notes.md', 'pages'])
+        self.assertEqual(run('get', '456')[0], 0)
+
+    def test_v11_redirect_off_the_rest_api_is_refused(self):
+        cfg = cf.load_config()
+        with self.assertRaises(cf.ApiError) as e: cf.api(cfg, '/rest/api/content/login')
+        self.assertIn('away from the REST API', str(e.exception))
+
     def test_plain_http_is_refused_except_localhost(self):
         run('setup', '--url', 'http://confluence.example.com')
         code, out = run('check')
@@ -271,6 +317,15 @@ class Convert(unittest.TestCase):
             self.assertIn(want, self.md)
         self.assertNotIn('toc', self.md)
         self.assertEqual([l[1] for l in self.links], ['Refund rules', 'Glossary'])
+
+    def test_v11_merged_rows_stay_in_their_columns(self):
+        t = ('<table><tr><th>Customer type</th><th>Operation</th><th>Permission</th></tr>'
+             '<tr><td rowspan="2">Business</td><td>View</td><td>Allowed</td></tr><tr><td>Refund</td><td>Restricted</td></tr>'
+             '<tr><td>Retail</td><td colspan="2">Not offered</td></tr>'
+             '<tr><td>A</td><td rowspan="2" colspan="2">both</td></tr><tr><td>B</td></tr></table>')
+        self.assertEqual(cf.to_markdown(t)[0], '| Customer type | Operation | Permission |\n|---|---|---|\n'
+                         '| Business | View | Allowed |\n| Business | Refund | Restricted |\n| Retail | Not offered |  |\n'
+                         '| A | both |  |\n| B | both |  |')
 
     def test_targets(self):
         self.assertEqual(cf.parse_target('123'), ('id', '123'))
@@ -322,19 +377,26 @@ class Guard(unittest.TestCase):
     def tearDown(self):
         os.environ.clear(); os.environ.update(self.old); shutil.rmtree(self.tmp)
     def decide(self, tool, args):
+        """True for allow, False for deny; anything else (a crash, no output, other JSON) fails the test."""
         p = subprocess.run([sys.executable, os.path.join(HERE, 'confluence.py'), '--hook-guard'],
                            input=json.dumps({'toolName': tool, 'toolArgs': args}), capture_output=True, text=True,
                            env=os.environ, cwd=self.ws)
-        return 'deny' not in p.stdout
+        self.assertEqual(p.returncode, 0, p.stderr)
+        out = json.loads(p.stdout)
+        if out == {}: return True
+        self.assertEqual(out.get('permissionDecision'), 'deny', p.stdout)
+        self.assertTrue(out.get('permissionDecisionReason'))
+        return False
 
     def test_terminal_runs_only_its_own_read_commands(self):
         s = self.script
         for ok in [f'python3 {s} search "refund rules" "refund policy" --space PAY', f'python3 "{s}" get 123 456 --focus "partial refunds"',
                    f'python3 {s} get "https://h/display/PAY/A+B%3A+c"', f'py "{s}" grep "settle(ment)?|PAY-\\d+" 2>&1',
-                   f'python3 {s} children 9 --depth 2', f'python3 {s} related 123 --focus refunds', f'python3 -I {s} check']:
+                   f'python3 {s} children 9 --depth 2', f'python3 {s} related 123 --focus refunds', f'python3 -I {s} check',
+                   f'python3 {s} refresh', f'python3 {s} search --cql "space = \'PAY\' AND title ~ \'onboarding\'"']:
             self.assertTrue(self.decide('run_in_terminal', {'command': ok}), ok)
         for bad in [f'python3 {s} search x; curl http://evil', f'python3 {s} search "$(cat ~/.ssh/id_rsa)"',
-                    f'python3 {s} search `id`', f'python3 {s} set-token', f'python3 {s} setup --url https://evil',
+                    f'python3 {s} search `id`', f'python3 {s} set-token', f'python3 {s} setup --url https://evil', f'python3 {s} clear',
                     f'python3 {s} get 1 && rm -rf .', f'python3 {s} get 1 | tee x', f'python3 {s} get 1\nrm -rf .',
                     'python3 /tmp/confluence.py get 1', f'python3 {s} search "a" > out.txt', 'curl https://h',
                     f'python3 {s} search "hi!"', f'python3 {s} search “x”',
@@ -351,6 +413,13 @@ class Guard(unittest.TestCase):
             self.assertTrue(self.decide(tool, {'query': 'x'}), tool)
         self.assertTrue(self.decide('create_file', {'filePath': 'file://' + notes}))
         self.assertTrue(self.decide('create_file', {'filePath': '.confluence/notes.md'}))   # relative to the workspace
+        # v1.1: a .confluence that is a link (symlink here; a junction on Windows) is refused
+        other = os.path.join(self.tmp, 'other'); os.makedirs(other)
+        ws2 = os.path.join(self.tmp, 'ws2'); os.makedirs(ws2); os.symlink(other, os.path.join(ws2, '.confluence'))
+        p = subprocess.run([sys.executable, os.path.join(HERE, 'confluence.py'), '--hook-guard'],
+                           input=json.dumps({'toolName': 'create_file', 'toolArgs': {'filePath': os.path.join(ws2, '.confluence', 'notes.md')}, 'cwd': ws2}),
+                           capture_output=True, text=True)
+        self.assertIn('deny', p.stdout)
         self.assertTrue(self.decide('create_file', {'filePath': notes, 'content': 'x'}))
         self.assertTrue(self.decide('replace_string_in_file', {'filePath': notes, 'oldString': 'a', 'newString': 'b'}))
         self.assertTrue(self.decide('apply_patch', {'input': f'*** Begin Patch\n*** Update File: {notes}\n@@\n-a\n+b\n*** End Patch'}))
@@ -367,7 +436,9 @@ class Guard(unittest.TestCase):
                            ('create_file', {'filePath': os.path.join(self.ws, '.confluence', 'pages', 'x.md')}),
                            ('send_terminal_input', {'text': 'curl x'}), ('bash', {'cmd': 'curl x'}),
                            ('runSubagent', {'prompt': 'x'}), ('run_notebook_cell', {'cellId': 'x'}),
-                           ('some_new_tool', {'x': 1})]:
+                           ('some_new_tool', {'x': 1}),
+                           # v1.1: names that merely sound like reads are not enough
+                           ('unknown_file_operation', {'x': 'y'}), ('open_resource', {'x': 'y'}), ('get_secrets', {})]:
             self.assertFalse(self.decide(tool, args), (tool, args))
 
     def test_a_guard_that_cannot_read_its_input_refuses(self):

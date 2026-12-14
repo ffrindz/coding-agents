@@ -10,11 +10,23 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | implement | v3.19 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | review | v3.39 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | explain | v1.11 | GPT-6 Luna |
-| confluence | v1.0 | GPT-6 Luna; uses the confluence-ctl script v1.0 |
+| confluence | v1.1 | GPT-6 Luna; uses the confluence-ctl script v1.1 |
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
 ## 2026-12-13
+
+- **confluence v1.1, confluence-ctl v1.1: fresh saved pages, exact tool allowlist, merged table rows.** Re-run `tools/install.sh` (or `install.ps1`). From an outside review of v1.0; each finding reproduced first, and each new test fails on v1.0. 28 offline tests pass.
+  - **`refresh`:** checks every saved page's version in batches of 50 (`id in (...)` CQL, in parallel), downloads changed pages, and deletes saved copies of pages that are gone or no longer visible to the account (each confirmed with a direct request first, since the search index can lag). The agent runs it at the start of each conversation; `search` marks saved copies that are out of date. Before, a saved page was re-read only if the model chose to.
+  - **The guard allows local read tools by exact name.** v1.0 still allowed any tool whose name contained read, open, get or file (`unknown_file_operation`, `open_resource`), contrary to its changelog.
+  - **Merged rows (`rowspan`) stay in their columns:** a cell spanning two rows shifted the next row's cells under the wrong headings (a business-rules matrix read wrong). Merged cells are now repeated in each row they cover.
+  - **The agent's CQL example used single quotes,** which the guard refuses; it now uses double quotes outside and single quotes inside.
+  - **Saved pages belong to one Confluence:** the index records the server, and pages saved from another one are refused until the user runs the new `clear` (which the agent cannot run).
+  - **Links and junctions:** the cache folder and the notes file are checked by comparing their real location with their expected one, which catches Windows junctions on every Python version (`os.path.isjunction` only exists from 3.12).
+  - **Redirects must stay on `/rest/api/`,** not only on the same host.
+  - **Guard tests are strict:** a test counted any output without "deny" as allowed, so a crashing hook would have passed; now allow must be exactly `{}` and deny a valid deny decision.
+  - **Prompt:** documentation against code reports both (code is what is built, the page may be what was intended) instead of "the code wins"; sources are judged by kind (decision record, API contract, runbook, proposal, meeting notes) before date.
+  - **Not adopted from that review:** checking each read tool's arguments against a schema (a renamed argument in a VS Code update would break the agent; tool names and file paths are checked); separate install checks per agent; tying the saved pages to the account as well as the server (one account per laptop; `refresh` drops pages the account can no longer open). Its 20-question accuracy benchmark is the next step, once the agent runs against the real Confluence.
 
 - **New agent: confluence v1.0, with the confluence-ctl script v1.0.** Re-run `tools/install.sh` (or `install.ps1`), then set it up once as in the README. A project assistant over Confluence Server / Data Center for anyone new to a project: answers questions with cited pages and their last-updated dates, checks claims against the workspace's code, keeps `.confluence/notes.md`, and suggests next steps.
   - **No MCP server.** `tools/confluence.py` (Python standard library only, macOS, Linux and Windows) calls the REST API with a personal access token. The token comes from the macOS Keychain or Windows Credential Manager (`set-token`) or `CONFLUENCE_TOKEN`; it is never printed or written to the workspace, plain `http://` is refused, and redirects to another host are not followed.
