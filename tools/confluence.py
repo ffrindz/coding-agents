@@ -22,7 +22,7 @@ import argparse, concurrent.futures, http.client, datetime, getpass, html, json,
 import urllib.error, urllib.parse, urllib.request
 from html.parser import HTMLParser
 
-VERSION = '1.2'
+VERSION = '1.3'
 SERVICE = 'confluence-ctl'
 
 def ctl_home():
@@ -646,7 +646,14 @@ def remove_saved(cd, idx, pid):
     the entry stays (marked) so the next refresh tries again."""
     e = idx.get(pid)
     if not e: return None
-    f = os.path.join(cd, e['file'])
+    # only a file this script could have written: pages/<this id>-<slug>.md, directly in the pages folder. The path
+    # comes from index.json, which someone could have edited or committed; nothing else is ever deleted.
+    rel = str(e.get('file') or '')
+    pages = os.path.join(cd, 'pages')
+    f = os.path.join(pages, os.path.basename(rel))
+    if not re.fullmatch(re.escape(f'pages/{pid}-') + r'[a-z0-9-]*\.md', rel) or _norm(os.path.dirname(f)) != _norm(pages):
+        idx.pop(pid)
+        return f'its index entry names an unexpected file ({rel!r}), so nothing was deleted; the entry is dropped'
     try:
         if os.path.lexists(f): os.remove(f)
     except OSError as err:
@@ -881,9 +888,10 @@ def cmd_refresh(cfg, a):
     for pid in gone:
         why = remove_saved(cd, idx, pid)
         (not_deleted.append((pid, why)) if why else removed.append(pid))
-    retry = [pid for pid, e in idx.items() if e.get('delete_failed') and pid not in gone]   # failed last time
-    for pid in retry:
-        if not remove_saved(cd, idx, pid): removed.append(pid)
+    # a copy whose delete failed last time was checked like every other page above: if it is still gone, it was
+    # deleted (or reported) again; if it can be opened again, it stays and is no longer marked
+    for pid, e in idx.items():
+        if e.get('delete_failed') and pid in now and pid not in gone: e.pop('delete_failed')
     for pid, e in idx.items():
         e['verified'] = pid not in unchecked
     save_index(cd, idx, cfg)

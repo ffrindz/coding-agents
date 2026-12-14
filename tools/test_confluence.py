@@ -319,6 +319,31 @@ class Server(Base):
         self.assertIn('refresh complete', out); self.assertIn('removed  200', out)
         self.assertFalse(os.path.exists(f))
 
+    def test_v13_a_page_whose_delete_failed_is_kept_when_it_can_be_opened_again(self):
+        run('get', '200')
+        f = os.path.join(self.tmp, '.confluence', 'pages', '200-deployment.md')
+        os.remove(f); os.makedirs(os.path.join(f, 'locked'))
+        saved = PAGES.pop('200')
+        self.assertIn('NOT DELETED 200', run('refresh')[1])
+        shutil.rmtree(f); open(f, 'w').close()
+        PAGES['200'] = saved                                      # access restored, same version
+        code, out = run('refresh')
+        self.assertIn('refresh complete', out); self.assertNotIn('removed  200', out)
+        self.assertTrue(os.path.exists(f))
+        with open(os.path.join(self.tmp, '.confluence', 'index.json')) as g: self.assertNotIn('delete_failed', json.load(g)['200'])
+
+    def test_v13_refresh_deletes_only_files_it_wrote(self):
+        run('get', '200')
+        victim = os.path.join(self.tmp, 'important.txt'); open(victim, 'w').close()
+        idx = os.path.join(self.tmp, '.confluence', 'index.json')
+        with open(idx) as g: d = json.load(g)
+        d['200']['file'] = '../important.txt'
+        with open(idx, 'w') as g: json.dump(d, g)
+        del PAGES['200']
+        code, out = run('refresh')
+        self.assertTrue(os.path.exists(victim))
+        self.assertIn("names an unexpected file ('../important.txt'), so nothing was deleted", out)
+
     def test_v12_clear_refuses_a_linked_pages_folder(self):
         run('get', '123')
         elsewhere = os.path.join(self.tmp, 'elsewhere'); os.makedirs(elsewhere)

@@ -10,11 +10,17 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | implement | v3.19 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | review | v3.39 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | explain | v1.11 | GPT-6 Luna |
-| confluence | v1.2 | GPT-6 Luna; uses the confluence-ctl script v1.2 |
+| confluence | v1.3 | GPT-6 Luna; uses the confluence-ctl script v1.3 |
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
 ## 2026-12-13
+
+- **confluence v1.3, confluence-ctl v1.3: deletion only of the right files.** Re-run `tools/install.sh` (or `install.ps1`). From a third outside review; both deletion findings reproduced by tests that fail on v1.2. 34 offline tests pass.
+  - **A page whose delete failed is no longer deleted later if it can be opened again.** v1.2 retried every "delete failed" page on the next refresh without checking it, and did not report a failed retry. The separate retry is gone: such a page is checked like every other one, deleted (or reported) if still gone, and unmarked if it is back.
+  - **`refresh` deletes only files it wrote:** `pages/<id>-<title>.md` for that page id, directly in the pages folder. v1.2 deleted whatever path `index.json` named, so an edited or committed index could point it at `../important.txt`.
+  - **"No repository found" wording:** most likely not built yet or not visible to the user's GitHub account, but possibly under another name, app ID or organization; confirm with the owning team.
+  - **Not adopted from that review:** a verification column in `index.md` (the agent runs `refresh` at the start of every conversation, which re-checks every page, and search already treats unverified copies as not current); page id and version on every note (notes already carry a page link and date, and the agent reads the source page before citing a note).
 
 - **confluence v1.2, confluence-ctl v1.2: refresh is honest about what it checked; `clear` cannot delete outside the workspace.** Re-run `tools/install.sh` (or `install.ps1`). From a second outside review; each finding reproduced first, and each new test fails on v1.1. 32 offline tests pass.
   - **`clear` refuses a linked `.confluence` or `pages` folder.** It checked only for a symlink, so on Windows a `pages` junction would have made it delete the files in the folder it points to. Every command that writes or deletes saved files now uses the same real-location check. A test with a linked `pages` folder caught that the first version of this fix left the old `clear` in place below the new one.
