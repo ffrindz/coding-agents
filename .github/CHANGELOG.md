@@ -10,11 +10,21 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | implement | v3.19 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | review | v3.39 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | explain | v1.11 | GPT-6 Luna |
-| confluence | v1.1 | GPT-6 Luna; uses the confluence-ctl script v1.1 |
+| confluence | v1.2 | GPT-6 Luna; uses the confluence-ctl script v1.2 |
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
 ## 2026-12-13
+
+- **confluence v1.2, confluence-ctl v1.2: refresh is honest about what it checked; `clear` cannot delete outside the workspace.** Re-run `tools/install.sh` (or `install.ps1`). From a second outside review; each finding reproduced first, and each new test fails on v1.1. 32 offline tests pass.
+  - **`clear` refuses a linked `.confluence` or `pages` folder.** It checked only for a symlink, so on Windows a `pages` junction would have made it delete the files in the folder it points to. Every command that writes or deletes saved files now uses the same real-location check. A test with a linked `pages` folder caught that the first version of this fix left the old `clear` in place below the new one.
+  - **`refresh` ends with complete, PARTIAL or FAILED.** v1.1 ended normally even when every check failed (an expired token), while the agent was told every saved page was then current. It now lists the pages it could not check, marks them unverified (search no longer calls them current), and exits 1 when nothing could be checked; the agent treats unverified pages as needing a fresh `get`.
+  - **A changed page that answers 403 or 404 when downloaded is removed,** not kept as an old copy.
+  - **Notes citing a removed page are listed** (by page id or URL), and the agent deletes those lines.
+  - **A saved copy that cannot be deleted is reported** (a locked file on Windows) and kept in the index, marked, so the next `refresh` tries again; v1.1 ignored the error and counted it as removed.
+  - **Terminal and file-change tools are recognised by exact name,** like read tools in v1.1; an unknown tool named like an edit (`update_page`) or one that takes a command is refused.
+  - **Checks other teams' code on GitHub.** With the GitHub MCP server, the agent checks claims a page makes about another team's service in that team's repository and cites GitHub lines (about 10 reads per question at most). It finds the repository with spec's rules, word for word where they apply: an "ap" + six-digit app ID (from the question or from a page) is a repository name prefix, searched in the named organization or our own; among several repositories for one app ID it opens listings and READMEs and picks the one holding the code in question, naming the rejected ones; it prefers the organization's own repository over forks and archived copies; and it reads other branches through get_file_contents, since code search covers only the default branch. When no repository is found, the reply says so in its own GitHub line: either the application is not built yet or the user's GitHub account cannot see it (ask the owning team for access); the page's claim is then not treated as checked, and missing GitHub tools are reported as a different reason. The guard allows only `get_file_contents`, `search_code` and `search_repositories`, under the names VS Code and the Copilot CLI give them (`github/...`, `mcp_github_...`, `github-mcp-server-...`, `Github-remote-...`, taken from saved session logs); every other GitHub tool, including writes and the `search_code_subagent`, is refused.
+  - **Not adopted:** migrating v1.0 saved pages that lack the server field (no real cache exists yet; the risk needs an upgrade and a server switch together).
 
 - **confluence v1.1, confluence-ctl v1.1: fresh saved pages, exact tool allowlist, merged table rows.** Re-run `tools/install.sh` (or `install.ps1`). From an outside review of v1.0; each finding reproduced first, and each new test fails on v1.0. 28 offline tests pass.
   - **`refresh`:** checks every saved page's version in batches of 50 (`id in (...)` CQL, in parallel), downloads changed pages, and deletes saved copies of pages that are gone or no longer visible to the account (each confirmed with a direct request first, since the search index can lag). The agent runs it at the start of each conversation; `search` marks saved copies that are out of date. Before, a saved page was re-read only if the model chose to.

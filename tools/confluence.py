@@ -22,7 +22,7 @@ import argparse, concurrent.futures, http.client, datetime, getpass, html, json,
 import urllib.error, urllib.parse, urllib.request
 from html.parser import HTMLParser
 
-VERSION = '1.1'
+VERSION = '1.2'
 SERVICE = 'confluence-ctl'
 
 def ctl_home():
@@ -492,14 +492,20 @@ def cache_dir():
     """<workspace>/.confluence/pages, created when missing. A folder that is a link (a symlink or junction, perhaps
     committed to a repository) is refused, so saved pages never land outside the workspace."""
     d = cache_root()
-    for x in (d, os.path.join(d, 'pages')):
-        if os.path.islink(x) or not not_redirected(x):
-            raise ApiError(f'{x} is a link to another folder; delete it and run the command again')
+    check_cache_location(d)
     os.makedirs(os.path.join(d, 'pages'), exist_ok=True)
     gi = os.path.join(d, '.gitignore')
     if not os.path.exists(gi):      # the folder ignores itself, so nothing here is ever committed
         write_file(gi, '# pages saved by confluence-ctl: never commit\n*\n')
     return d
+
+def check_cache_location(d):
+    """Refuse a cache folder, or its pages folder, that is a symlink or Windows junction: every command that writes
+    or deletes saved files goes through this, so none of them can reach outside the workspace."""
+    for x in (d, os.path.join(d, 'pages')):
+        if os.path.islink(x) or not not_redirected(x):
+            raise ApiError(f'{x} is a link to another folder; delete the link itself (not what it points to) and run '
+                           'the command again')
 
 def write_file(path, text):
     """Write through a temporary file and rename: a reader never sees half a file, and a link at path is replaced,
@@ -636,10 +642,18 @@ def update_index(cd, entries, cfg):
     save_index(cd, idx, cfg)
 
 def remove_saved(cd, idx, pid):
-    e = idx.pop(pid, None)
-    if e:
-        try: os.remove(os.path.join(cd, e['file']))
-        except OSError: pass
+    """Delete a saved page and its index entry. Returns None, or the reason it could not be deleted, in which case
+    the entry stays (marked) so the next refresh tries again."""
+    e = idx.get(pid)
+    if not e: return None
+    f = os.path.join(cd, e['file'])
+    try:
+        if os.path.lexists(f): os.remove(f)
+    except OSError as err:
+        e['delete_failed'] = True
+        return f'{type(err).__name__}: {err.strerror or err}'
+    idx.pop(pid)
+    return None
 
 MAX_GET = 25
 
@@ -723,7 +737,7 @@ def cmd_search(cfg, a):
         r = merged[k]['r']; when, by, ver = updated(r)
         hit = f'  [found by {len(merged[k]["hits"])} of {n}]' if n > 1 else ''
         mine = saved.get(k)
-        note = '' if not mine else ('  [saved copy is current]' if mine.get('version') == ver else
+        note = '' if not mine else ('  [saved copy is current]' if mine.get('version') == ver and mine.get('verified', True) else
                                     f'  [saved copy is v{mine.get("version")}, Confluence has v{ver}: get it again]')
         print(f'{k}  [{(r.get("space") or {}).get("key", "")}] {r.get("title")} — updated {when}'
               f'{" by " + by if by else ""} — {web_url(cfg, r)}{hit}{note}')
@@ -815,56 +829,100 @@ def cmd_related(cfg, a):
         print(f'{ident}  [{c["space"]}] {c["title"]}{" — updated " + c["updated"] if c["updated"] else ""} — '
               f'{"; ".join(c["why"])} — {c["url"]}')
 
+def notes_citing(cd, entries):
+    """[(line number, page id)] of notes.md lines that cite one of the given pages (by id or by its URL)."""
+    p = os.path.join(cd, 'notes.md')
+    if not os.path.exists(p) or not entries: return []
+    pats = {pid: [f'pageId={pid}', f'/pages/{pid}/', f'/pages/{pid})', e.get('url') or '\0'] for pid, e in entries.items()}
+    out = []
+    with open(p, encoding='utf-8', errors='replace') as f:
+        for i, line in enumerate(f, 1):
+            for pid, ps in pats.items():
+                if any(x and x in line for x in ps): out.append((i, pid)); break
+    return out
+
 def cmd_refresh(cfg, a):
     """Check every saved page's version in a few requests, download the changed ones, and delete saved copies of
-    pages that are gone or that this account can no longer open (each confirmed one by one first)."""
+    pages that are gone or that this account can no longer open (each confirmed one by one first). Ends with
+    "refresh complete", "refresh PARTIAL" (some pages could not be checked: treat them as unverified) or
+    "refresh FAILED" (none could be checked; exit code 1)."""
     cd = cache_dir()
     idx = load_index(cd, cfg)
-    if not idx: print('no saved pages to refresh'); return
+    if not idx: print('refresh complete: no saved pages'); return
     ids = list(idx)
     batches = [ids[i:i + 50] for i in range(0, len(ids), 50)]
     def versions(batch):
         data = api(cfg, '/rest/api/content/search', {'cql': f'id in ({",".join(batch)})', 'limit': 50, 'expand': 'version'})
         return {str(r.get('id')): (r.get('version') or {}).get('number') for r in data.get('results') or []}
-    now, unchecked = {}, []
+    now, unchecked, errors = {}, [], []
     for batch, res in pmap(cfg, versions, batches):
-        if isinstance(res, ApiError): unchecked += batch
+        if isinstance(res, ApiError): unchecked += batch; errors.append(str(res))
         else: now.update(res)
     checked = [i for i in ids if i not in unchecked]
     # not found by search: ask for each page directly, since the search index can lag behind
+    gone = []
     missing = [i for i in checked if i not in now]
-    removed = []
     for pid, res in pmap(cfg, lambda i: api(cfg, f'/rest/api/content/{i}', {'expand': 'version'}), missing):
         if isinstance(res, ApiError):
-            if res.code in (403, 404): removed.append(pid)
-            else: unchecked.append(pid)
+            if res.code in (403, 404): gone.append(pid)
+            else: unchecked.append(pid); errors.append(str(res))
         else: now[pid] = (res.get('version') or {}).get('number')
     changed = [i for i in checked if i in now and now[i] != idx[i].get('version')]
-    updated_ok, failed = [], []
+    updated_ok = []
     for pid, d in pmap(cfg, lambda i: fetch_page(cfg, i), changed):
-        if isinstance(d, ApiError): failed.append((pid, str(d))); continue
+        if isinstance(d, ApiError):
+            if d.code in (403, 404): gone.append(pid)                 # visible a moment ago, not any more
+            else: unchecked.append(pid); errors.append(str(d))      # the old copy stays, but is not current
+            continue
         _, _, entry, _, _ = save_page(cfg, d, cd)
         idx[pid] = entry; updated_ok.append(pid)
-    for pid in removed: remove_saved(cd, idx, pid)
+    gone_entries = {pid: dict(idx[pid]) for pid in gone}
+    removed, not_deleted = [], []
+    for pid in gone:
+        why = remove_saved(cd, idx, pid)
+        (not_deleted.append((pid, why)) if why else removed.append(pid))
+    retry = [pid for pid, e in idx.items() if e.get('delete_failed') and pid not in gone]   # failed last time
+    for pid in retry:
+        if not remove_saved(cd, idx, pid): removed.append(pid)
+    for pid, e in idx.items():
+        e['verified'] = pid not in unchecked
     save_index(cd, idx, cfg)
-    print(f'checked {len(ids) - len(unchecked)} of {len(ids)} saved pages: {len(ids) - len(unchecked) - len(updated_ok) - len(removed) - len(failed)} '
-          f'current, {len(updated_ok)} updated, {len(removed)} removed')
+    current = len(checked) - len([i for i in checked if i in unchecked]) - len(updated_ok) - len(gone)
+    status = 'FAILED' if unchecked and len(unchecked) == len(ids) else 'PARTIAL' if unchecked or not_deleted else 'complete'
+    print(f'refresh {status}: {len(ids)} saved pages, {max(current, 0)} current, {len(updated_ok)} updated, '
+          f'{len(removed)} removed, {len(set(unchecked))} not checked')
     for pid in updated_ok: print(f'updated  {pid}  {idx[pid]["title"]} (now v{idx[pid]["version"]}, {idx[pid]["updated"]})')
-    for pid in removed: print(f'removed  {pid}: no longer exists or you can no longer open it; its saved copy is deleted')
-    for pid, why in failed: print(f'FAILED   {pid}: {why}')
-    if unchecked: print(f'could not check {len(unchecked)} pages ({", ".join(unchecked[:10])}): run refresh again later')
+    for pid in removed: print(f'removed  {pid}  {gone_entries.get(pid, {}).get("title", "")}: gone, or you can no longer open it; its saved copy is deleted')
+    for pid, why in not_deleted:
+        print(f'NOT DELETED {pid}: {why}. Its saved copy is still on disk; close any program using it and run refresh again')
+    if unchecked:
+        u = list(dict.fromkeys(unchecked))
+        print(f'NOT CHECKED (treat as unverified, they may be out of date or no longer yours to read): {", ".join(u[:50])}'
+              + (f' and {len(u) - 50} more' if len(u) > 50 else ''))
+        for e in list(dict.fromkeys(errors))[:3]: print(f'  because: {e}')
+    for line, pid in notes_citing(cd, gone_entries):
+        print(f'notes.md line {line} cites removed page {pid}: delete that line or the facts from that page')
+    if status == 'FAILED': sys.exit(1)
 
 def cmd_clear(a):
-    """Delete the saved pages (and with --notes, the notes): for the user, not the agent."""
+    """Delete the saved pages (and with --notes, the notes): for the user, not the agent. Refuses a cache folder
+    that is a link, so it never deletes anything outside the workspace."""
     cd = cache_root()
-    if not os.path.isdir(cd): print(f'nothing to clear in {cd}'); return
-    n = 0
+    if not os.path.lexists(cd): print(f'nothing to clear in {cd}'); return
+    check_cache_location(cd)
+    n, failed = 0, []
     pd = os.path.join(cd, 'pages')
-    if os.path.isdir(pd) and not os.path.islink(pd):
-        for f in os.listdir(pd): os.remove(os.path.join(pd, f)); n += 1
+    if os.path.isdir(pd):
+        for f in os.listdir(pd):
+            try: os.remove(os.path.join(pd, f)); n += 1
+            except OSError as err: failed.append(f'{f} ({err.strerror or err})')
     for f in ('index.json', 'index.md') + (('notes.md',) if a.notes else ()):
-        if os.path.exists(os.path.join(cd, f)): os.remove(os.path.join(cd, f))
+        try:
+            if os.path.lexists(os.path.join(cd, f)): os.remove(os.path.join(cd, f))
+        except OSError as err: failed.append(f'{f} ({err.strerror or err})')
     print(f'deleted {n} saved pages and the index{" and the notes" if a.notes else " (notes.md kept; --notes deletes it too)"} in {cd}')
+    if failed:
+        print(f'NOT DELETED: {", ".join(failed)}. Close any program using them and run clear again'); sys.exit(1)
 
 def cmd_grep(a):
     cd = cache_root()
@@ -931,8 +989,18 @@ READ_ONLY_TOOLS = {'read_bash', 'list_bash', 'get_terminal_output', 'read_powers
                    'terminal_last_command', 'terminal_selection', 'report_intent', 'think', 'manage_todo_list',
                    'update_todo', 'todo_write'}
 COMMAND_KEYS = ('command', 'cmd', 'commandline', 'script', 'shell')
-CHANGE_WORDS = ('edit', 'create', 'replace', 'patch', 'write', 'insert', 'delete', 'remove', 'rename', 'move', 'apply',
-                'str_', 'append', 'update', 'save', 'put_', 'post', 'upload', 'copy', 'mkdir', 'touch', 'set_')
+# The three read-only GitHub MCP tools, under the names VS Code and the Copilot CLI give them
+# (github/get_file_contents, mcp_github_search_code, github-mcp-server-search_repositories, Github-remote-...).
+# Every other GitHub tool (create an issue, push files, a search sub-agent) is refused.
+GITHUB_READ = re.compile(r'(?:(?:mcp_)?github(?:-mcp-server|-remote)?[-_/.])?(?:get_file_contents|search_code|search_repositories)',
+                         re.I)
+# Terminal tools and file-change tools, by exact name (VS Code and the Copilot CLI). A terminal tool may run only this
+# script's read commands; a file-change tool may change only .confluence/notes.md. Any other name is refused.
+TERMINAL_TOOLS = {'run_in_terminal', 'runInTerminal', 'copilot_runInTerminal', 'bash', 'powershell', 'shell'}
+EDIT_TOOLS = {'create_file', 'replace_string_in_file', 'multi_replace_string_in_file', 'insert_edit_into_file',
+              'apply_patch', 'edit_file', 'createFile', 'editFiles', 'copilot_createFile', 'copilot_replaceString',
+              'copilot_multiReplaceString', 'copilot_insertEdit', 'copilot_applyPatch', 'edit', 'create',
+              'str_replace_editor', 'str_replace_based_edit_tool'}
 # Tools that only read or search local files, by exact name (VS Code and the Copilot CLI). Any other tool is refused,
 # so a new tool in a later version stays blocked until it is added here.
 READ_TOOLS = {'read_file', 'file_search', 'grep_search', 'semantic_search', 'list_dir', 'list_code_usages', 'get_errors',
@@ -1014,24 +1082,28 @@ def guard_decision():
         except ValueError: args = {'command': args}
     args = args if isinstance(args, dict) else {}
     workspace = d.get('cwd') if isinstance(d.get('cwd'), str) and d.get('cwd') else os.getcwd()
-    low = name.lower()
     cmd_keys = [k for k in args if k.lower() in COMMAND_KEYS and isinstance(args[k], str)]
     run_msg = ('The confluence agent may only run the confluence.py search, get, related, children, refresh, grep and check '
                'commands, with arguments in double quotes or plain words (no $, %, !, backticks or single quotes).')
     if name in READ_ONLY_TOOLS:
         return True, ''
-    if cmd_keys:                                       # a terminal: only this script's read commands
+    if name in TERMINAL_TOOLS:                         # a terminal: only this script's read commands
+        if len(cmd_keys) != 1: return False, run_msg
         cmd = args[cmd_keys[0]]
-        m = GUARD.match(cmd) if not unsafe_chars(cmd) and len(cmd_keys) == 1 else None
+        m = GUARD.match(cmd) if not unsafe_chars(cmd) else None
         return bool(m and trusted_script(m.group('script'))), run_msg
-    if any(w in low for w in CHANGE_WORDS):
+    if name in EDIT_TOOLS:
         paths = tool_paths(args)
         return (bool(paths) and all(is_notes_file(p, workspace) for p in paths),
                 'The confluence agent may only change .confluence/notes.md in this workspace.')
+    if cmd_keys: return False, run_msg                 # an unknown tool that runs commands
     if name in READ_TOOLS:
         return True, ''                                # reading and searching local files
+    if GITHUB_READ.fullmatch(name):
+        return True, ''                                # reading other teams' repositories on GitHub
     return False, (f'The confluence agent\'s guard does not recognise the tool "{name}", so it is refused. '
-                   'If it only reads local files, add its exact name to READ_TOOLS in confluence.py.')
+                   'Add its exact name to READ_TOOLS (if it only reads local files), TERMINAL_TOOLS or EDIT_TOOLS in '
+                   'confluence.py, whichever it is.')
 
 # ---------------- main ----------------
 

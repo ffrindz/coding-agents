@@ -45,7 +45,7 @@ PAGES = {
 CHILDREN = {'123': ['9'], '100': ['123', '200'], '9': ['10'], '10': []}
 
 class Fake(BaseHTTPRequestHandler):
-    seen, delay, fail_429, hidden = [], 0.0, 0, set()
+    seen, delay, fail_429, hidden, forbidden = [], 0.0, 0, set(), set()
     lock = threading.Lock()
     def log_message(self, *a): pass
     def send(self, code, obj, ctype='application/json', headers=()):
@@ -81,6 +81,8 @@ class Fake(BaseHTTPRequestHandler):
         m = u.path.split('/')
         if u.path.startswith('/rest/api/content/') and u.path.endswith('/child/page'):
             return self.send(200, {'results': [dict(PAGES[c], body=None) for c in CHILDREN.get(m[4], [])]})
+        if u.path.startswith('/rest/api/content/') and len(m) == 5 and m[4] in Fake.forbidden and 'body' in q.get('expand', [''])[0]:
+            return self.send(403, {'message': 'forbidden'})
         if u.path.startswith('/rest/api/content/') and len(m) == 5 and m[4] in PAGES:
             time.sleep(Fake.delay); return self.send(200, PAGES[m[4]])
         if u.path == '/rest/api/content' and q.get('title') == ['Refund rules']: return self.send(200, {'results': [PAGES['456']]})
@@ -112,7 +114,7 @@ class Base(unittest.TestCase):
         os.environ['CONFLUENCE_CTL_HOME'] = os.path.join(self.tmp, 'home')
         os.environ['CONFLUENCE_TOKEN'] = TOKEN
         for k in ('CONFLUENCE_URL', 'CONFLUENCE_CACHE'): os.environ.pop(k, None)
-        os.chdir(self.tmp); Fake.seen.clear(); Fake.delay = 0.0; Fake.fail_429 = 0; Fake.hidden = set(); cf._TOKEN.clear()
+        os.chdir(self.tmp); Fake.seen.clear(); Fake.delay = 0.0; Fake.fail_429 = 0; Fake.hidden = set(); Fake.forbidden = set(); cf._TOKEN.clear()
         self.pages = json.loads(json.dumps(PAGES))
         self.assertEqual(run('setup', '--url', self.base)[0], 0)
     def tearDown(self):
@@ -256,7 +258,7 @@ class Server(Base):
         self.assertIn('[saved copy is v7, Confluence has v8: get it again]', out)
         code, out = run('refresh')
         self.assertEqual(code, 0, out)
-        self.assertIn('checked 3 of 3 saved pages: 1 current, 1 updated, 1 removed', out)
+        self.assertIn('refresh complete: 3 saved pages, 1 current, 1 updated, 1 removed, 0 not checked', out)
         self.assertIn('updated  456  Refund rules (now v8, 2026-12-01)', out)
         self.assertIn('removed  200', out)
         pages = os.listdir(os.path.join(self.tmp, '.confluence', 'pages'))
@@ -279,6 +281,53 @@ class Server(Base):
         self.assertIn('deleted 1 saved pages', out)
         self.assertEqual(sorted(os.listdir(os.path.join(self.tmp, '.confluence'))), ['.gitignore', 'notes.md', 'pages'])
         self.assertEqual(run('get', '456')[0], 0)
+
+    def test_v12_refresh_says_failed_or_partial_and_never_current_when_it_could_not_check(self):
+        run('get', '123', '456')
+        os.environ['CONFLUENCE_TOKEN'] = 'revoked'; cf._TOKEN.clear()
+        code, out = run('refresh')
+        self.assertEqual(code, 1, out)
+        self.assertIn('refresh FAILED: 2 saved pages, 0 current, 0 updated, 0 removed, 2 not checked', out)
+        self.assertIn('NOT CHECKED (treat as unverified', out); self.assertIn('because: Confluence answered 401', out)
+        self.assertEqual(len(os.listdir(os.path.join(self.tmp, '.confluence', 'pages'))), 2)    # nothing deleted on an error
+        os.environ['CONFLUENCE_TOKEN'] = TOKEN; cf._TOKEN.clear()
+        code, out = run('search', 'refund')
+        self.assertIn('[saved copy is v7, Confluence has v7: get it again]', out)                # unverified is not current
+        code, out = run('refresh')
+        self.assertIn('refresh complete', out)
+
+    def test_v12_changed_page_that_is_now_forbidden_is_removed_and_notes_citing_it_are_listed(self):
+        run('get', '123', '456')
+        with open(os.path.join(self.tmp, '.confluence', 'notes.md'), 'w') as g:
+            g.write('# notes\n- Refunds need approval ([Refund rules](http://x/pages/viewpage.action?pageId=456))\n- Owner: Team Falcon (pageId=123)\n')
+        PAGES['456'] = dict(PAGES['456'], version={'number': 9, 'when': '2026-12-01T10:00:00.000Z'})
+        Fake.forbidden = {'456'}
+        code, out = run('refresh')
+        self.assertIn('removed  456  Refund rules', out)
+        self.assertIn('notes.md line 2 cites removed page 456', out); self.assertNotIn('line 3', out)
+
+    def test_v12_a_saved_copy_that_cannot_be_deleted_is_reported_and_retried(self):
+        run('get', '200')
+        f = os.path.join(self.tmp, '.confluence', 'pages', '200-deployment.md')
+        os.remove(f); os.makedirs(os.path.join(f, 'locked'))        # os.remove fails on it, like a locked file
+        del PAGES['200']
+        code, out = run('refresh')
+        self.assertIn('refresh PARTIAL', out); self.assertIn('NOT DELETED 200', out)
+        with open(os.path.join(self.tmp, '.confluence', 'index.json')) as g: self.assertTrue(json.load(g)['200']['delete_failed'])
+        shutil.rmtree(f); open(f, 'w').close()                       # unlocked
+        code, out = run('refresh')
+        self.assertIn('refresh complete', out); self.assertIn('removed  200', out)
+        self.assertFalse(os.path.exists(f))
+
+    def test_v12_clear_refuses_a_linked_pages_folder(self):
+        run('get', '123')
+        elsewhere = os.path.join(self.tmp, 'elsewhere'); os.makedirs(elsewhere)
+        open(os.path.join(elsewhere, 'precious.txt'), 'w').close()
+        pd = os.path.join(self.tmp, '.confluence', 'pages')
+        shutil.rmtree(pd); os.symlink(elsewhere, pd)
+        code, out = run('clear')
+        self.assertEqual(code, 1, out); self.assertIn('is a link to another folder', out)
+        self.assertEqual(os.listdir(elsewhere), ['precious.txt'])
 
     def test_v11_redirect_off_the_rest_api_is_refused(self):
         cfg = cf.load_config()
@@ -411,6 +460,13 @@ class Guard(unittest.TestCase):
         self.assertTrue(self.decide('read_file', {'filePath': self.script}))       # reading anything is fine
         for tool in ('grep_search', 'file_search', 'semantic_search', 'list_dir', 'view', 'glob', 'manage_todo_list'):
             self.assertTrue(self.decide(tool, {'query': 'x'}), tool)
+        for tool in ('github/get_file_contents', 'mcp_github_search_code', 'github-mcp-server-get_file_contents',
+                     'Github-remote-search_code', 'github-mcp-server-search_repositories', 'get_file_contents'):
+            self.assertTrue(self.decide(tool, {'owner': 'o', 'repo': 'r', 'path': 'README.md'}), tool)
+        for tool in ('github/create_or_update_file', 'github-mcp-server-push_files', 'github/create_issue',
+                     'mcp_github_merge_pull_request', 'search_code_subagent', 'github/get_file_contents_and_delete',
+                     'github-mcp-server-delete_file'):
+            self.assertFalse(self.decide(tool, {'owner': 'o', 'repo': 'r', 'path': 'README.md'}), tool)
         self.assertTrue(self.decide('create_file', {'filePath': 'file://' + notes}))
         self.assertTrue(self.decide('create_file', {'filePath': '.confluence/notes.md'}))   # relative to the workspace
         # v1.1: a .confluence that is a link (symlink here; a junction on Windows) is refused
@@ -438,7 +494,10 @@ class Guard(unittest.TestCase):
                            ('runSubagent', {'prompt': 'x'}), ('run_notebook_cell', {'cellId': 'x'}),
                            ('some_new_tool', {'x': 1}),
                            # v1.1: names that merely sound like reads are not enough
-                           ('unknown_file_operation', {'x': 'y'}), ('open_resource', {'x': 'y'}), ('get_secrets', {})]:
+                           ('unknown_file_operation', {'x': 'y'}), ('open_resource', {'x': 'y'}), ('get_secrets', {}),
+                           # v1.2: change and terminal tools by exact name too
+                           ('update_page', {'path': notes}), ('write_anything', {'filePath': notes}),
+                           ('my_terminal', {'command': f'python3 {self.script} check'})]:
             self.assertFalse(self.decide(tool, args), (tool, args))
 
     def test_a_guard_that_cannot_read_its_input_refuses(self):
