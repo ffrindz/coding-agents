@@ -14,6 +14,10 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
+## 2026-12-15
+
+- **story-ctl v1.22: works with the Copilot CLI installed through npm on Windows.** Re-run `tools/install.ps1`. An npm install (`npm install -g @github/copilot`) puts only a `copilot.cmd` wrapper on PATH, which story-ctl cannot start without a shell, so the installer refused it ("copilot.exe not found"). story-ctl now reads the wrapper for the package's entry script and starts `node` with it directly (the `node.exe` beside the wrapper, else `node` on PATH), as the wrapper itself would. Going through `cmd.exe` instead would mangle quotes, `%`, `^` and line breaks in prompts and cut the command line at 8191 characters. The standalone `copilot.exe` is still used first when it is on PATH. The installer now asks story-ctl how it will start copilot (`story-ctl.py --copilot-path`, which also runs `--version`), so the check and story-ctl cannot disagree. 122 offline tests pass; the npm wrapper test uses the exact `copilot.cmd` npm writes. Not yet run on Windows.
+
 ## 2026-12-14
 
 - **confluence v1.7: quick answers stay quick, deep dives stay on topic.** No script change. Re-run `tools/install.sh` (or `install.ps1`) to copy the new agent file, unless your agents folder links to this repository. From an outside review of v1.6, each point checked against the prompt.

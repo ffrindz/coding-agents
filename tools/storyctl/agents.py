@@ -70,8 +70,48 @@ def kill_tree(p):
     except OSError: pass
     p.wait()
 
+def npm_entry(wrapper):
+    """[node, script] for an npm wrapper (copilot.cmd from `npm install -g`), or None. The wrapper runs
+    "%dp0%\\node_modules\\...\\<entry>.js" with node.exe beside it or node on PATH; starting that directly avoids cmd.exe,
+    which mangles a prompt's quotes, %, ^ and newlines and cuts the command line at 8191 characters."""
+    try:
+        with open(wrapper, encoding='utf-8', errors='replace') as f: text = f.read()
+    except OSError: return None
+    m = re.search(r'"%~?dp0%?\\?([^"%]+\.(?:c|m)?js)"', text, re.I)
+    if not m: return None
+    here = os.path.dirname(os.path.abspath(wrapper))
+    script = os.path.normpath(os.path.join(here, m.group(1).replace('\\', os.sep).lstrip(os.sep)))
+    node = os.path.join(here, 'node.exe')
+    node = node if os.path.isfile(node) else shutil.which('node')
+    return [node, script] if node and os.path.isfile(script) else None
+
+_COPILOT = []
+def copilot_exe():
+    """The command that starts the Copilot CLI without a shell. On Windows that is copilot.exe (the standalone CLI) or,
+    for an npm install, node and the package's entry script read from copilot.cmd. Elsewhere, copilot on PATH."""
+    if not _COPILOT:
+        found = None
+        if os.name == 'nt' and not shutil.which('copilot.exe'):
+            for name in ('copilot.cmd', 'copilot.bat'):
+                w = shutil.which(name)
+                found = npm_entry(w) if w else None
+                if found: break
+        _COPILOT[:] = found or ['copilot']
+    return list(_COPILOT)
+
+def copilot_path():
+    """--copilot-path: how story-ctl will start the Copilot CLI, and whether it starts (for the installers)."""
+    cmd = copilot_exe()
+    try:
+        r = subprocess.run(cmd + ['--version'], capture_output=True, text=True, timeout=60)
+    except (OSError, subprocess.TimeoutExpired) as e:
+        print(f'copilot does not start: {" ".join(cmd)} ({e})'); return 1
+    out = (r.stdout + r.stderr).strip().splitlines()
+    print(f'{(out or [""])[0]} ({" ".join(cmd)})')
+    return 0 if r.returncode == 0 else 1
+
 def copilot_cmd(agent, prompt, sid, deny):
-    cmd = ['copilot', '--agent', agent, '-p', prompt, '--allow-all-tools', '--session-id', sid]
+    cmd = copilot_exe() + ['--agent', agent, '-p', prompt, '--allow-all-tools', '--session-id', sid]
     if G.effort.get(agent): cmd += ['--reasoning-effort', G.effort[agent]]
     for d in deny: cmd += ['--deny-tool', d]
     return cmd + ['--max-ai-credits', str(G.a.cap), '--disable-client-telemetry']

@@ -35,12 +35,14 @@ def main(argv=None):
     ap.add_argument('--chat', action='store_true', help='the story agent\'s command: start or continue the story for this chat')
     ap.add_argument('--hook-prompt', action='store_true', help='the story agent\'s userPromptSubmitted hook')
     ap.add_argument('--hook-guard', action='store_true', help='the story agent\'s preToolUse hook')
+    ap.add_argument('--copilot-path', action='store_true', help='show how the Copilot CLI is started, and check that it starts')
     ap.add_argument('--fake', help='test mode: play back <agent>-<k>.md files from this folder instead of calling copilot')
     G.a = ap.parse_args(argv)
     G.ROOT = os.getcwd()
     G.reply_text = open(G.a.reply_file, encoding='utf-8', newline='').read() if G.a.reply_file else None     # exactly as typed
     if G.a.hook_prompt: return hook_prompt()
     if G.a.hook_guard: return hook_guard()
+    if G.a.copilot_path: return copilot_path()
     G.fake_count, G.trace, G.answers, G.step, G.usage = {}, [], [], 0, {}
     G.cur = {'impl': None, 'rev': None, 'verdicts': [], 'handoff': None}
     G.t0, G.prev_seconds, G.replay, G.replay_i, G.pending, G.meta = time.monotonic(), 0.0, [], 0, None, {}

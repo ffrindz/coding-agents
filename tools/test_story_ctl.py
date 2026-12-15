@@ -1243,6 +1243,41 @@ def sc_alive(pid):
 
 @unittest.skipIf(sc is None, 'controller not importable')
 class Helpers(unittest.TestCase):
+    def test_v122_npm_copilot_on_windows_runs_node_with_its_script(self):
+        # the wrapper `npm install -g @github/copilot` writes on Windows; cmd.exe would mangle the prompt, so story-ctl
+        # starts node with the package's entry script itself
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        js = os.path.join(d, 'node_modules', '@github', 'copilot', 'npm-loader.js')
+        os.makedirs(os.path.dirname(js)); open(js, 'w').close()
+        wrapper = os.path.join(d, 'copilot.cmd')
+        with open(wrapper, 'w') as f:
+            f.write('@ECHO off\r\nGOTO start\r\n:find_dp0\r\nSET dp0=%~dp0\r\nEXIT /b\r\n:start\r\nSETLOCAL\r\n'
+                    'CALL :find_dp0\r\n\r\nIF EXIST "%dp0%\\node.exe" (\r\n  SET "_prog=%dp0%\\node.exe"\r\n) ELSE (\r\n'
+                    '  SET "_prog=node"\r\n  SET PATHEXT=%PATHEXT:;.JS;=;%\r\n)\r\n\r\nendLocal & goto #_undefined_# 2>NUL || '
+                    'title %COMSPEC% & "%_prog%"  "%dp0%\\node_modules\\@github\\copilot\\npm-loader.js" %*\r\n')
+        node = shutil.which('node') or sys.executable
+        real_which = sc.shutil.which
+        sc.shutil.which = lambda n: node if n == 'node' else None
+        try:
+            got = sc.npm_entry(wrapper)
+        finally:
+            sc.shutil.which = real_which
+        self.assertEqual(got, [node, os.path.normpath(js)])
+        open(os.path.join(d, 'node.exe'), 'w').close()          # node.exe installed beside the wrapper wins
+        self.assertEqual(sc.npm_entry(wrapper)[0], os.path.join(d, 'node.exe'))
+        os.remove(js)
+        self.assertIsNone(sc.npm_entry(wrapper))                    # a wrapper whose script is gone: not used
+
+    def test_v122_copilot_command_starts_with_the_resolved_program(self):
+        old, old_a, old_e = list(sc._COPILOT), sc.G.a, getattr(sc.G, 'effort', {})
+        sc.G.a, sc.G.effort = argparse.Namespace(cap=300), {}
+        try:
+            sc._COPILOT[:] = ['C:\\nodejs\\node.exe', 'C:\\npm\\node_modules\\@github\\copilot\\npm-loader.js']
+            cmd = sc.copilot_cmd('implement', 'do it', 'sid', [])
+            self.assertEqual(cmd[:3], sc._COPILOT + ['--agent'])
+        finally:
+            sc._COPILOT[:] = old; sc.G.a, sc.G.effort = old_a, old_e
+
     def test_number_criteria_edge_cases(self):
         n = lambda t: sc.number_criteria(t)
         self.assertEqual(n('Story\nAC1: shows 10\nAC 2 - returns 404\n')[1:], ('AC1: shows 10\nAC2: returns 404', False))

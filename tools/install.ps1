@@ -39,17 +39,14 @@ if (-not (Get-Command py -ErrorAction SilentlyContinue)) {
 }
 Write-Host ("python: " + ((& py --version 2>&1) | Out-String).Trim())
 $script = Join-Path $sc 'story-ctl.py'
-# story-ctl starts copilot without a shell, which on Windows finds only copilot.exe, not an npm copilot.cmd or .ps1 wrapper
-$cpExe = Get-Command copilot.exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-$cpAny = Get-Command copilot -ErrorAction SilentlyContinue | Select-Object -First 1
-if ($cpExe) {
-    $cpVer = ((& $cpExe.Source --version 2>&1) | Out-String).Trim()
-    if ($LASTEXITCODE -eq 0) { Write-Host "copilot: $cpVer ($($cpExe.Source))" }
-    else { $failed += "the Copilot CLI at $($cpExe.Source) does not start ($cpVer)" }
-} elseif ($cpAny) {
-    $failed += "the Copilot CLI found is $($cpAny.Source), a wrapper script; story-ctl can only start copilot.exe. Install the standalone Copilot CLI (for example with winget) so that copilot.exe is on PATH"
+# story-ctl starts copilot without a shell: copilot.exe, or for an npm install node with the package's script (read
+# from copilot.cmd). Ask story-ctl itself how it will start copilot, so this check and story-ctl never disagree.
+$cpOut = ((& py $script --copilot-path 2>&1) | Out-String).Trim()
+if ($LASTEXITCODE -eq 0) { Write-Host "copilot: $cpOut" }
+elseif (Get-Command copilot -ErrorAction SilentlyContinue) {
+    $failed += "the Copilot CLI is on PATH but story-ctl cannot start it ($cpOut). Reinstall it (npm install -g @github/copilot, or the standalone copilot.exe) and run this script again"
 } else {
-    $failed += "the Copilot CLI (copilot.exe) is not on PATH; story-ctl runs every agent through it. Install it and sign in, then run this script again"
+    $failed += "the Copilot CLI is not on PATH; story-ctl runs every agent through it. Install it (npm install -g @github/copilot, or the standalone copilot.exe) and sign in, then run this script again"
 }
 if (Get-Command git -ErrorAction SilentlyContinue) { Write-Host ("git: " + ((& git --version 2>&1) | Out-String).Trim()) }
 else { $failed += "git is not on PATH; story-ctl needs it to track the working tree" }
