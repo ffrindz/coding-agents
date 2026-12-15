@@ -10,11 +10,15 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | implement | v3.19 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | review | v3.39 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | explain | v1.11 | GPT-6 Luna |
-| confluence | v1.5 | GPT-6 Luna; uses the confluence-ctl script v1.5 |
+| confluence | v1.6 | Claude Opus 5.5, fallback GPT-6.2 Sol; uses the confluence-ctl script v1.5 |
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
 ## 2026-12-14
+
+- **confluence v1.6: deep dives and diagrams by default.** No script change; re-running the installer is not needed. The agent answered briefly (about 40 lines at most) and drew diagrams only when asked. Now any question about how something works, a flow, an integration, an architecture or next steps gets a deep dive without asking: an overview, a components table (owner, app ID or repository), the flow end to end step by step with errors and retries, Mermaid diagrams (sequence, component, flow chart, state, chosen by the question) and key details, each with its source; it keeps reading linked design, API and runbook pages until every step is covered or known to be missing. Diagrams show only what the pages or code show; inferred links are dotted and listed as uncertain. Single-fact questions still get a quick answer, and "short" or "tl;dr" asks for one.
+  - **Best answer over credits:** the agent now runs on Claude Opus 5.5 (fallback GPT-6.2 Sol, was GPT-6 Luna), reads up to about 60 pages and 30 GitHub files per question (was 25 and 10), reads central pages in full rather than only their best-matching section, and before replying checks its deep dive against the questions a newcomer would ask next (start and end, calls and data, owners, failures, configuration, testing and monitoring, recent changes), reading more for any it can answer and listing the rest as not found. Every step that names code is checked against the workspace or the owning team's repository.
+  - **For non-technical readers too:** every answer leads with plain language (what happens in business terms, what the customer sees, who decides) and puts the technical detail after it, explains each acronym and system name the first time (and in a Terms section when there are more than three), names who owns each part, labels diagrams in plain words with the system name after, and adapts to how the user writes or who they say they are. The self-check now covers business questions (purpose, users, rules and approvals, owners) and rereads the reply as someone who does not write code.
 
 - **confluence v1.5, confluence-ctl v1.5: file search with rg.** Re-run `tools/install.sh` (or `install.ps1`). A search tool named `rg` (or `ripgrep`) was refused as unknown; it only searches files, so it is now allowed. `rg` typed in the terminal is still refused, since `rg --pre <program>` runs any program: the agent is told to use its file-search tool or `confluence.py grep` instead, and the refusal message says so.
 
