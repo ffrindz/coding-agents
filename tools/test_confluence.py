@@ -492,6 +492,11 @@ class Guard(unittest.TestCase):
                      'mcp_github_merge_pull_request', 'search_code_subagent', 'github/get_file_contents_and_delete',
                      'github-mcp-server-delete_file'):
             self.assertFalse(self.decide(tool, {'owner': 'o', 'repo': 'r', 'path': 'README.md'}), tool)
+        # v1.5: rg as a search tool is allowed; rg in the terminal is not (rg --pre runs any program)
+        for tool in ('rg', 'ripgrep'):
+            self.assertTrue(self.decide(tool, {'pattern': 'refund', 'path': '.'}), tool)
+        for cmd in ('rg refund', 'rg --pre sh x .', 'grep -r refund .'):
+            self.assertFalse(self.decide('bash', {'command': cmd}), cmd)
         # v1.4: the tool that loads other tools' definitions (needed for the GitHub tools), but nothing that runs commands
         for tool in ('tool_search_tool', 'Tool_search_tool', 'tool_search_tool_regex', 'tool_search_tool_bm25', 'tool_search',
                      'tool_search_tool_regex_20251119'):

@@ -10,11 +10,13 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | implement | v3.19 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | review | v3.39 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | explain | v1.11 | GPT-6 Luna |
-| confluence | v1.4 | GPT-6 Luna; uses the confluence-ctl script v1.4 |
+| confluence | v1.5 | GPT-6 Luna; uses the confluence-ctl script v1.5 |
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
 ## 2026-12-14
+
+- **confluence v1.5, confluence-ctl v1.5: file search with rg.** Re-run `tools/install.sh` (or `install.ps1`). A search tool named `rg` (or `ripgrep`) was refused as unknown; it only searches files, so it is now allowed. `rg` typed in the terminal is still refused, since `rg --pre <program>` runs any program: the agent is told to use its file-search tool or `confluence.py grep` instead, and the refusal message says so.
 
 - **confluence v1.4, confluence-ctl v1.4: the GitHub tools load again.** Re-run `tools/install.sh` (or `install.ps1`). When there are too many tools to list up front, Copilot loads the GitHub tools through its tool-search tool (`tool_search_tool`, `tool_search_tool_regex`, ...), which the guard refused as unknown, so the GitHub tools never ran. The guard now allows it: it only loads tool definitions, and every tool it loads is still checked when called. A tool-search call carrying a command, or a longer name such as `tool_search_and_run`, is still refused.
 

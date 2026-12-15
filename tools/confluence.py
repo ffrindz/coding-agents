@@ -22,7 +22,7 @@ import argparse, concurrent.futures, http.client, datetime, getpass, html, json,
 import urllib.error, urllib.parse, urllib.request
 from html.parser import HTMLParser
 
-VERSION = '1.4'
+VERSION = '1.5'
 SERVICE = 'confluence-ctl'
 
 def ctl_home():
@@ -1020,7 +1020,7 @@ READ_TOOLS = {'read_file', 'file_search', 'grep_search', 'semantic_search', 'lis
               'readFile', 'findFiles', 'findTextInFiles', 'listDirectory', 'codebase', 'searchCodebase', 'usages',
               'problems', 'changes', 'copilot_readFile', 'copilot_findFiles', 'copilot_findTextInFiles',
               'copilot_listDirectory', 'copilot_searchCodebase', 'copilot_listCodeUsages', 'copilot_getErrors',
-              'copilot_getChangedFiles', 'view', 'grep', 'glob'}
+              'copilot_getChangedFiles', 'view', 'grep', 'glob', 'rg', 'ripgrep'}
 PATH_KEYS = ('filepath', 'path', 'file', 'uri', 'target', 'dirpath', 'newpath', 'oldpath', 'files', 'paths', 'filepaths',
              'destination', 'source', 'dest')
 
@@ -1096,7 +1096,9 @@ def guard_decision():
     workspace = d.get('cwd') if isinstance(d.get('cwd'), str) and d.get('cwd') else os.getcwd()
     cmd_keys = [k for k in args if k.lower() in COMMAND_KEYS and isinstance(args[k], str)]
     run_msg = ('The confluence agent may only run the confluence.py search, get, related, children, refresh, grep and check '
-               'commands, with arguments in double quotes or plain words (no $, %, !, backticks or single quotes).')
+               'commands, with arguments in double quotes or plain words (no $, %, !, backticks or single quotes). To search files, '
+               'use the file-search tool (grep, rg or grep_search), or confluence.py grep for the saved pages, '
+               'not rg, grep or findstr in the terminal.')
     if name in READ_ONLY_TOOLS:
         return True, ''
     if name in TERMINAL_TOOLS:                         # a terminal: only this script's read commands
