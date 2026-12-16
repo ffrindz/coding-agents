@@ -1268,6 +1268,36 @@ class Helpers(unittest.TestCase):
         os.remove(js)
         self.assertIsNone(sc.npm_entry(wrapper))                    # a wrapper whose script is gone: not used
 
+    def test_v123_copilot_path_exit_code_reaches_the_installer(self):
+        # the real process, as install.ps1 runs it: a copilot that fails must give a non-zero exit code
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        env = dict(os.environ, PATH=d)                       # only the fake copilot (or none) on PATH
+        def run():
+            return subprocess.run([sys.executable, CTL, '--copilot-path'], capture_output=True, text=True, env=env, cwd=d)
+        r = run()
+        self.assertEqual(r.returncode, 1, r.stdout + r.stderr); self.assertIn('copilot not found', r.stdout)
+        if os.name == 'nt': return                          # the scripts below are POSIX shell
+        cp = os.path.join(d, 'copilot')
+        for body, code in (('echo broken >&2; exit 3', 1), ('echo "GitHub Copilot CLI 9.9"', 0)):
+            with open(cp, 'w') as f: f.write('#!/bin/sh\n' + body + '\n')
+            os.chmod(cp, 0o755)
+            r = run()
+            self.assertEqual(r.returncode, code, r.stdout + r.stderr)
+        self.assertIn('GitHub Copilot CLI 9.9 (' + cp + ')', r.stdout)        # started by its full path
+
+    def test_v123_node_receives_the_prompt_exactly(self):
+        # what an npm install runs: node with a script, given the prompt as one argument. On Windows this checks that
+        # quotes, %, ^, &, line breaks and non-English text survive the command line.
+        node = shutil.which('node')
+        if not node: self.skipTest('node is not installed')
+        d = tempfile.mkdtemp(); self.addCleanup(shutil.rmtree, d)
+        js = os.path.join(d, 'echo.js')
+        with open(js, 'w') as f: f.write('process.stdout.write(JSON.stringify(process.argv.slice(2)))')
+        prompt = 'Round 1 of 3\nAC1: say "hi" & 100% ^done^ | <ok>\n\tcafé 日本語 — ✓ \\path\\ end\\'
+        args = ['--agent', 'implement', '-p', prompt, '--session-id', 'x']
+        r = subprocess.run([node, js] + args, capture_output=True)
+        self.assertEqual(json.loads(r.stdout.decode('utf-8')), args)
+
     def test_v122_copilot_command_starts_with_the_resolved_program(self):
         old, old_a, old_e = list(sc._COPILOT), sc.G.a, getattr(sc.G, 'effort', {})
         sc.G.a, sc.G.effort = argparse.Namespace(cap=300), {}

@@ -87,28 +87,41 @@ def npm_entry(wrapper):
 
 _COPILOT = []
 def copilot_exe():
-    """The command that starts the Copilot CLI without a shell. On Windows that is copilot.exe (the standalone CLI) or,
-    for an npm install, node and the package's entry script read from copilot.cmd. Elsewhere, copilot on PATH."""
+    """The command that starts the Copilot CLI without a shell, with full paths: on Windows copilot.exe (the standalone
+    CLI) or, for an npm install, node and the package's entry script read from copilot.cmd; elsewhere copilot on PATH.
+    A full path matters on Windows, where a bare name is looked up in the current folder (the repository being worked
+    on) before PATH. When nothing is found it stays "copilot", and --copilot-path says so."""
     if not _COPILOT:
         found = None
-        if os.name == 'nt' and not shutil.which('copilot.exe'):
+        if os.name == 'nt':
+            exe = shutil.which('copilot.exe')
+            found = [os.path.abspath(exe)] if exe else None
             for name in ('copilot.cmd', 'copilot.bat'):
+                if found: break
                 w = shutil.which(name)
                 found = npm_entry(w) if w else None
-                if found: break
+        else:
+            exe = shutil.which('copilot')
+            found = [os.path.abspath(exe)] if exe else None
         _COPILOT[:] = found or ['copilot']
     return list(_COPILOT)
 
 def copilot_path():
-    """--copilot-path: how story-ctl will start the Copilot CLI, and whether it starts (for the installers)."""
+    """--copilot-path: how story-ctl will start the Copilot CLI, and whether it starts (for the installers). Returns the
+    process exit code: 0 when copilot --version succeeds, else 1."""
     cmd = copilot_exe()
+    if cmd == ['copilot']:
+        print('copilot not found: no ' + ('copilot.exe, or npm copilot.cmd with its script,' if os.name == 'nt' else 'copilot')
+              + ' on PATH'); return 1
     try:
         r = subprocess.run(cmd + ['--version'], capture_output=True, text=True, timeout=60)
     except (OSError, subprocess.TimeoutExpired) as e:
         print(f'copilot does not start: {" ".join(cmd)} ({e})'); return 1
     out = (r.stdout + r.stderr).strip().splitlines()
+    if r.returncode != 0:
+        print(f'copilot does not start: {" ".join(cmd)} exited with {r.returncode} ({(out or [""])[0][:200]})'); return 1
     print(f'{(out or [""])[0]} ({" ".join(cmd)})')
-    return 0 if r.returncode == 0 else 1
+    return 0
 
 def copilot_cmd(agent, prompt, sid, deny):
     cmd = copilot_exe() + ['--agent', agent, '-p', prompt, '--allow-all-tools', '--session-id', sid]

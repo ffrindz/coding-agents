@@ -54,4 +54,4 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))     # the storyct
 from storyctl.cli import *                                          # every name, for the tests and for imports
 
 if __name__ == '__main__':
-    main()
+    sys.exit(main())                # --copilot-path returns 1 when copilot does not start; every other path returns None (0)

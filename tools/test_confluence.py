@@ -332,6 +332,19 @@ class Server(Base):
         self.assertTrue(os.path.exists(f))
         with open(os.path.join(self.tmp, '.confluence', 'index.json')) as g: self.assertNotIn('delete_failed', json.load(g)['200'])
 
+    def test_v16_grep_skips_a_page_whose_delete_is_pending(self):
+        run('get', '200')
+        f = os.path.join(self.tmp, '.confluence', 'pages', '200-deployment.md')
+        self.assertIn('200-deployment.md', run('grep', '.')[1])
+        with open(f) as g: text = g.read()
+        os.remove(f); os.makedirs(os.path.join(f, 'locked'))
+        saved = PAGES.pop('200')
+        self.assertIn('NOT DELETED 200', run('refresh')[1])
+        shutil.rmtree(f)
+        with open(f, 'w') as g: g.write(text)                   # the copy is still on disk, its delete pending
+        self.assertNotIn('200-deployment.md', run('grep', '.')[1])
+        PAGES['200'] = saved
+
     def test_v13_refresh_deletes_only_files_it_wrote(self):
         run('get', '200')
         victim = os.path.join(self.tmp, 'important.txt'); open(victim, 'w').close()

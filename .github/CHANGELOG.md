@@ -10,11 +10,20 @@ Every change was tested before and after with headless Copilot CLI runs on publi
 | implement | v3.19 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | review | v3.39 | GPT-6.1 Sol, fallback GPT-6 Luna |
 | explain | v1.11 | GPT-6 Luna |
-| confluence | v1.7 | Claude Opus 5.5, fallback GPT-6.2 Sol; uses the confluence-ctl script v1.5 |
+| confluence | v1.7 | Claude Opus 5.5, fallback GPT-6.2 Sol; uses the confluence-ctl script v1.6 |
 | spec | v1.29 | Claude Opus 5.5, fallback GPT-6.1 Sol |
 | story | v2.1 | GPT-6 Luna (relay only); the agents use their own models |
 
 ## 2026-12-15
+
+- **story-ctl v1.23, confluence-ctl v1.6: from an outside review of v1.22, each point reproduced first.** Re-run `tools/install.sh` (or `install.ps1`).
+  - **The installer's copilot check can fail now.** `story-ctl.py` ignored `main()`'s result, so `--copilot-path` exited 0 even when copilot did not start (reproduced with a copilot that exits 3), and the installer would have passed. It now exits 1; every other path (both hooks, `--chat`) still exits 0.
+  - **copilot is started by its full path,** on every system: `copilot.exe` or `copilot` as found on PATH, or node and the npm script. On Windows a bare name is looked up in the current folder first, so a `copilot.exe` inside the repository being worked on would have run instead. `--copilot-path` says "copilot not found" when there is none.
+  - **Tests through the real process:** `--copilot-path` gives exit 1 with no copilot or a failing one and exit 0 with a working one, started by its full path; and node receives a multi-line prompt with quotes, `%`, `^`, `&`, `|`, backslashes and non-English text exactly (what matters on Windows; run it there to confirm). Both new copilot tests fail on v1.22. 124 story-ctl tests pass.
+  - **confluence `grep` skips a saved page whose delete is pending** (gone from Confluence or no longer yours to read, but its copy could not be deleted), so it is no longer searched in later conversations. 35 confluence tests pass; the new one fails on v1.5.
+  - **Not reopened now:** the review's older story findings (criterion IDs, criterion exclusions, concurrent replies, cross-drive state); each needs its own check.
+
+- **Confirmed on Windows:** `install.ps1` passes with an npm-installed Copilot CLI (story-ctl v1.22), and the confluence agent answered from a real Confluence Data Center with the token stored by `set-token` in Windows Credential Manager. The README's "untested" note is updated.
 
 - **story-ctl v1.22: works with the Copilot CLI installed through npm on Windows.** Re-run `tools/install.ps1`. An npm install (`npm install -g @github/copilot`) puts only a `copilot.cmd` wrapper on PATH, which story-ctl cannot start without a shell, so the installer refused it ("copilot.exe not found"). story-ctl now reads the wrapper for the package's entry script and starts `node` with it directly (the `node.exe` beside the wrapper, else `node` on PATH), as the wrapper itself would. Going through `cmd.exe` instead would mangle quotes, `%`, `^` and line breaks in prompts and cut the command line at 8191 characters. The standalone `copilot.exe` is still used first when it is on PATH. The installer now asks story-ctl how it will start copilot (`story-ctl.py --copilot-path`, which also runs `--version`), so the check and story-ctl cannot disagree. 122 offline tests pass; the npm wrapper test uses the exact `copilot.cmd` npm writes. Not yet run on Windows.
 

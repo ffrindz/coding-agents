@@ -22,7 +22,7 @@ import argparse, concurrent.futures, http.client, datetime, getpass, html, json,
 import urllib.error, urllib.parse, urllib.request
 from html.parser import HTMLParser
 
-VERSION = '1.5'
+VERSION = '1.6'
 SERVICE = 'confluence-ctl'
 
 def ctl_home():
@@ -939,6 +939,11 @@ def cmd_grep(a):
     pd = os.path.join(cd, 'pages')
     files = sorted(os.path.join(pd, f) for f in os.listdir(pd) if not os.path.islink(os.path.join(pd, f))) \
         if os.path.isdir(pd) and not os.path.islink(pd) else []
+    # a page refresh found gone (or no longer yours to read) whose saved copy could not be deleted is not searched
+    try: pending = {os.path.basename(str(e.get('file') or '')) for e in load_index(cd).values()
+                    if isinstance(e, dict) and e.get('delete_failed')}
+    except (ApiError, OSError, ValueError, AttributeError): pending = set()
+    files = [f for f in files if os.path.basename(f) not in pending]
     if os.path.exists(os.path.join(cd, 'notes.md')): files.insert(0, os.path.join(cd, 'notes.md'))
     n = 0
     for p in files:
